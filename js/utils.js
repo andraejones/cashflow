@@ -99,11 +99,12 @@ const Utils = {
   // an input value or arithmetic; parseFloat stops at the first comma.
   formatAmount: function (amount) {
     const raw = typeof amount === "number" && isFinite(amount) ? amount : 0;
-    // Normalize negative zero. The balance walk's cent rounding turns a tiny
-    // negative float (0.01 + 0.06 - 0.07) into -0, and toLocaleString is the
-    // one formatter that renders that as "-0.00". `-0 === 0`, so this
-    // substitutes a plain 0.
-    const n = raw === 0 ? 0 : raw;
+    // Normalize negative zero and sub-half-cent negative floats. The balance
+    // walk's cent rounding turns a tiny negative float (0.01 + 0.06 - 0.07)
+    // into -0, and unrounded residuals like -0.004 also format to "-0.00"
+    // under toLocaleString. Collapsing anything strictly within half a cent of
+    // zero ensures a displayed zero never wears a minus sign.
+    const n = Math.abs(raw) < 0.005 ? 0 : raw;
     return n.toLocaleString("en-US", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,

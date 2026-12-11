@@ -66,13 +66,6 @@ class SearchUI {
     document
       .getElementById("nextPageButton")
       .addEventListener("click", () => this.changePage(1));
-    document
-      .getElementById("searchModal")
-      .addEventListener("keydown", (event) => {
-        if (event.key === "Escape") {
-          this.hideSearchModal();
-        }
-      });
   }
 
 
@@ -109,6 +102,15 @@ class SearchUI {
         searchInput.select();
       }
     }, 100);
+    if (!this._escHandler) {
+      this._escHandler = (event) => {
+        if (event.key !== "Escape") return;
+        if (ModalManager.topModal() !== modal) return;
+        event.stopPropagation();
+        this.hideSearchModal();
+      };
+      document.addEventListener("keydown", this._escHandler, true);
+    }
     this.updateActionButtons();
   }
 
@@ -121,6 +123,10 @@ class SearchUI {
     modal.style.display = "none";
     modal.setAttribute("aria-hidden", "true");
     ModalManager.closeModal(modal);
+    if (this._escHandler) {
+      document.removeEventListener("keydown", this._escHandler, true);
+      this._escHandler = null;
+    }
   }
 
 
@@ -149,7 +155,7 @@ class SearchUI {
     }
     let csvContent = "Date,Type,Amount,Description,Recurring\n";
 
-    this.searchResults.forEach(({ date, transaction, isRecurringDef }) => {
+    this._getSortedResults().forEach(({ date, transaction, isRecurringDef }) => {
       // Match the on-screen MM/DD/YYYY format so the export isn't ambiguous for
       // US-locale spreadsheet import.
       const [year, month, day] = date.split("-");
@@ -277,8 +283,9 @@ class SearchUI {
 
     const normalizeAmount = (term) => {
       const cleaned = term.replace(/[$,\s]/g, '').replace(/^[+-]/, '');
-      const num = parseFloat(cleaned);
-      return isNaN(num) ? null : num;
+      if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) return null;
+      const num = Number(cleaned);
+      return Number.isFinite(num) ? num : null;
     };
 
     const matchesAmount = (amount, searchTerm) => {
@@ -388,28 +395,10 @@ class SearchUI {
   }
 
 
-  updateSearchResults() {
-    const searchResults = document.getElementById("searchResults");
-    const clearButton = document.getElementById("clearSearchButton");
-    const exportButton = document.getElementById("exportResultsButton");
-    const paginationControls = document.getElementById("paginationControls");
-    const pageInfo = document.getElementById("currentPageInfo");
-    const prevButton = document.getElementById("prevPageButton");
-    const nextButton = document.getElementById("nextPageButton");
-
-    searchResults.innerHTML = "";
-
-    if (this.searchResults.length === 0) {
-      searchResults.innerHTML =
-        "No transactions found matching the search criteria.";
-      clearButton.disabled = false;
-      exportButton.disabled = true;
-      paginationControls.style.display = "none";
-      return;
-    }
+  _getSortedResults() {
     const sortByEl = document.getElementById("searchSortBy");
     const sortBy = sortByEl ? sortByEl.value : "dateDesc";
-    let sortedResults = [...this.searchResults];
+    const sortedResults = [...this.searchResults];
 
     if (sortBy === "dateAsc") {
       sortedResults.sort((a, b) => a.date.localeCompare(b.date));
@@ -431,6 +420,30 @@ class SearchUI {
         )
       );
     }
+    return sortedResults;
+  }
+
+
+  updateSearchResults() {
+    const searchResults = document.getElementById("searchResults");
+    const clearButton = document.getElementById("clearSearchButton");
+    const exportButton = document.getElementById("exportResultsButton");
+    const paginationControls = document.getElementById("paginationControls");
+    const pageInfo = document.getElementById("currentPageInfo");
+    const prevButton = document.getElementById("prevPageButton");
+    const nextButton = document.getElementById("nextPageButton");
+
+    searchResults.innerHTML = "";
+
+    if (this.searchResults.length === 0) {
+      searchResults.innerHTML =
+        "No transactions found matching the search criteria.";
+      clearButton.disabled = false;
+      exportButton.disabled = true;
+      paginationControls.style.display = "none";
+      return;
+    }
+    const sortedResults = this._getSortedResults();
     const headerDiv = document.createElement("div");
     headerDiv.className = "search-results-header";
     headerDiv.innerHTML = `Found ${this.totalResults} matching transaction${this.totalResults > 1 ? "s" : ""

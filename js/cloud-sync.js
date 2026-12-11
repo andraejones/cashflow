@@ -1891,13 +1891,20 @@ class CloudSync {
         }
 
         this._storeETag(etag);
-        this._storeSyncTime();
+        if (!needsResync || !this.autoSyncEnabled) {
+          this._storeSyncTime();
+        }
         // Record sync time for grace period (avoids false "remote changes" detection)
         this._lastSaveTime = Date.now();
 
         if (needsResync && this.autoSyncEnabled) {
+          // Keep hasPendingCloudSave() true until the deferred push lands so
+          // hiding the tab or a transient failure does not strand the merge.
+          this._pendingCloudSave = true;
+          clearTimeout(this.saveTimeout);
           // Schedule a save to push merged data back (preserve quiet mode)
-          setTimeout(() => {
+          this.saveTimeout = setTimeout(() => {
+            this.saveTimeout = null;
             this.saveToCloud(quiet);
           }, 500);
         }

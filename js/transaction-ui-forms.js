@@ -281,6 +281,10 @@ Object.assign(TransactionUI.prototype, {
       opts.amountElementId !== undefined
         ? opts.amountElementId
         : prev.amountElementId;
+    const amountElement =
+      opts.amountElement !== undefined
+        ? opts.amountElement
+        : prev.amountElement || null;
     const existing = opts.existing !== undefined ? opts.existing : prev.existing || [];
     const rows = opts.rows !== undefined ? opts.rows : this.readAllocationDrawRows(container);
 
@@ -320,6 +324,7 @@ Object.assign(TransactionUI.prototype, {
     container._drawEditorConfig = {
       date,
       amountElementId,
+      amountElement,
       existing,
       expenseAmount: opts.expenseAmount !== undefined ? opts.expenseAmount : prev.expenseAmount,
       available,
@@ -329,9 +334,9 @@ Object.assign(TransactionUI.prototype, {
     // be typed AFTER a bucket is chosen (or corrected later). Re-render on every
     // change to it, which re-defaults the rows the user has not typed into and
     // leaves the ones they have.
-    const amountEl = amountElementId
-      ? document.getElementById(amountElementId)
-      : null;
+    const amountEl =
+      amountElement ||
+      (amountElementId ? document.getElementById(amountElementId) : null);
     if (amountEl && !amountEl._drawEditorHooked && amountEl.addEventListener) {
       amountEl._drawEditorHooked = true;
       amountEl.addEventListener("input", () => {
@@ -353,9 +358,24 @@ Object.assign(TransactionUI.prototype, {
     // cleared); later rows come and go with the ✕ button.
     const list = rows.length > 0 ? rows.slice() : [{ allocationId: "", amount: "" }];
     const used = list.map((r) => r.allocationId).filter(Boolean);
+    // Track resolved amounts across all rows before appending to the DOM so
+    // untouched rows see both later touched rows and earlier defaulted rows.
+    const resolvedAmounts = list.map((r) => {
+      if (!r.allocationId || !r.touched) return 0;
+      const typedVal = parseFloat(r.amount);
+      return Number.isFinite(typedVal) && typedVal > 0 ? this._drawCents(typedVal) : 0;
+    });
     list.forEach((row, index) => {
       container.appendChild(
-        this._buildAllocationDrawRow(container, row, index, offered, available, used)
+        this._buildAllocationDrawRow(
+          container,
+          row,
+          index,
+          offered,
+          available,
+          used,
+          resolvedAmounts
+        )
       );
     });
 
@@ -377,7 +397,7 @@ Object.assign(TransactionUI.prototype, {
     return offered.length;
   },
 
-  _buildAllocationDrawRow(container, row, index, offered, available, used) {
+  _buildAllocationDrawRow(container, row, index, offered, available, used, resolvedAmounts) {
     const config = container._drawEditorConfig || {};
     const wrapper = document.createElement("div");
     wrapper.className = "draw-allocation-row";
@@ -450,9 +470,17 @@ Object.assign(TransactionUI.prototype, {
         amountInput.value = typed;
         amountInput.setAttribute("data-draw-touched", "1");
       } else {
-        amountInput.value = String(
-          this._defaultDrawAmount(container, row.allocationId, index, cap)
+        const defaultVal = this._defaultDrawAmount(
+          container,
+          row.allocationId,
+          index,
+          cap,
+          resolvedAmounts
         );
+        if (Array.isArray(resolvedAmounts)) {
+          resolvedAmounts[index] = defaultVal;
+        }
+        amountInput.value = String(defaultVal);
       }
       amountInput.addEventListener("input", () => {
         amountInput.setAttribute("data-draw-touched", "1");
@@ -480,19 +508,26 @@ Object.assign(TransactionUI.prototype, {
   // uncovered, capped at what that bucket can actually pay. A single row
   // against a too-small bucket covers what it can and the rest is ordinary
   // spending.
-  _defaultDrawAmount(container, allocationId, index, cap) {
+  _defaultDrawAmount(container, allocationId, index, cap, resolvedAmounts) {
     const config = container._drawEditorConfig || {};
-    const amountEl = config.amountElementId
-      ? document.getElementById(config.amountElementId)
-      : null;
-    const expense = amountEl ? parseFloat(amountEl.value) : NaN;
+    const amountEl =
+      config.amountElement ||
+      (config.amountElementId ? document.getElementById(config.amountElementId) : null);
+    const expense = amountEl ? parseFloat(amountEl.value) : Number(config.expenseAmount);
     const total = Number.isFinite(expense) && expense > 0 ? this._drawCents(expense) : 0;
     let claimed = 0;
-    this.readAllocationDrawRows(container).forEach((r, i) => {
-      if (i === index || !r.allocationId) return;
-      const value = parseFloat(r.amount);
-      if (Number.isFinite(value) && value > 0) claimed = this._drawCents(claimed + value);
-    });
+    if (Array.isArray(resolvedAmounts)) {
+      resolvedAmounts.forEach((value, i) => {
+        if (i === index) return;
+        if (Number.isFinite(value) && value > 0) claimed = this._drawCents(claimed + value);
+      });
+    } else {
+      this.readAllocationDrawRows(container).forEach((r, i) => {
+        if (i === index || !r.allocationId) return;
+        const value = parseFloat(r.amount);
+        if (Number.isFinite(value) && value > 0) claimed = this._drawCents(claimed + value);
+      });
+    }
     const uncovered = Math.max(0, this._drawCents(total - claimed));
     const capped = cap === null ? uncovered : Math.min(uncovered, cap);
     return this._drawCents(Math.max(0, capped));
@@ -535,7 +570,8 @@ Object.assign(TransactionUI.prototype, {
     if (expenseAmount === config.expenseAmount && existing.length > 0 &&
         rawRows.length === existing.length && existing.every((r, i) =>
           r.allocationId && rawRows[i].allocationId === r.allocationId &&
-          parseFloat(rawRows[i].amount) === r.share)) {
+          ((r.amount === null && !rawRows[i].touched) ||
+            parseFloat(rawRows[i].amount) === r.share))) {
       return {
         rows: existing.map((r) => ({ allocationId: r.allocationId, amount: r.amount })),
         error: null,
@@ -614,11 +650,12 @@ Object.assign(TransactionUI.prototype, {
   // expense's current split. Returns the number of buckets offered so the
   // caller can skip the control when there is nothing to choose and nothing to
   // preserve.
-  populateEditDrawAllocation(container, date, transaction, amountElementId) {
+  populateEditDrawAllocation(container, date, transaction, amountElementId, amountElement = null) {
     const existing = this.store.getAllocationDraws(transaction);
     return this.renderAllocationDrawEditor(container, {
       date,
       amountElementId,
+      amountElement,
       existing,
       expenseAmount: Number(transaction.amount),
       // Show each row's resolved share, so a full-cover row (no figure of its

@@ -1733,6 +1733,90 @@ async function dismissAlert(page) {
     }, freeFunds.id);
     await sleep(250);
 
+    // Regression: inline edit of a single-bucket full-cover (amount: null) drawn
+    // expense must attach its draw editor while editForm is detached, allow
+    // saving a description edit, and preserve amount: null.
+    const inlineDrawEdit = await page.evaluate(async (groceryId) => {
+      const { store, transactionUI: ui } = window.app;
+      const today = Utils.formatDateString(new Date());
+      const expenseId = store.addTransaction(today, {
+        amount: 25,
+        type: "expense",
+        description: "UI Single Draw Typo",
+        allocationDraws: [{ allocationId: groceryId, amount: null }],
+      });
+      const loc = store.findTransactionById(expenseId);
+      ui.showTransactionDetails(loc.date);
+      await new Promise((r) => setTimeout(r, 150));
+      const locAfterOpen = store.findTransactionById(expenseId);
+      ui.showEditForm(locAfterOpen.date, locAfterOpen.index);
+      const drawInput = document.querySelector(
+        `#edit-draw-allocations-${locAfterOpen.date}-${locAfterOpen.index} [data-draw-amount]`
+      );
+      const initialVal = drawInput ? drawInput.value : null;
+      document.getElementById(`edit-description-${locAfterOpen.date}-${locAfterOpen.index}`).value =
+        "UI Single Draw Fixed";
+      ui.saveEdit(locAfterOpen.date, locAfterOpen.index, expenseId);
+      const saved = store.findTransactionById(expenseId);
+      const draws = saved ? store.getAllocationDraws(saved.transaction) : [];
+      ui.closeModals();
+      return {
+        initialVal,
+        desc: saved ? saved.transaction.description : null,
+        drawAmount: draws.length === 1 ? draws[0].amount : "missing",
+        drawn: draws.length === 1 ? draws[0].drawn : 0,
+      };
+    }, allocSetup.id);
+    check(
+      "inline edit initializes single-bucket draw amount even when detached",
+      Number(inlineDrawEdit.initialVal) === 25,
+      JSON.stringify(inlineDrawEdit)
+    );
+    check(
+      "inline edit saves description on single-bucket drawn expense and preserves amount: null",
+      inlineDrawEdit.desc === "UI Single Draw Fixed" &&
+        inlineDrawEdit.drawAmount === null &&
+        inlineDrawEdit.drawn === 25,
+      JSON.stringify(inlineDrawEdit)
+    );
+
+    // Regression: Search modal ignores partial numeric prefixes like "7-eleven"
+    // for $7.00 expenses, and Escape closes Search even after Clear drops focus.
+    const searchCheck = await page.evaluate(async () => {
+      const store = window.app.store;
+      const today = Utils.formatDateString(new Date());
+      store.addTransaction(today, { amount: 7, type: "expense", description: "UI Coffee Seven" });
+      window.app.searchUI.showSearchModal("7-eleven");
+      await new Promise((r) => setTimeout(r, 150));
+      const matchedCoffee = document.getElementById("searchResults").textContent.includes("UI Coffee Seven");
+      document.getElementById("clearSearchButton").click();
+      return {
+        matchedCoffee,
+        openBeforeEsc: document.getElementById("searchModal").style.display === "block",
+      };
+    });
+    await page.keyboard.press("Escape");
+    await sleep(200);
+    const searchClosed = await page.evaluate(
+      () => document.getElementById("searchModal").style.display !== "block"
+    );
+    check("search '7-eleven' does not match a $7.00 expense", !searchCheck.matchedCoffee);
+    check("Escape closes Search modal after Clear disables the button",
+      searchCheck.openBeforeEsc && searchClosed);
+
+    // Regression: Escape closes the monthly notes modal.
+    await page.evaluate(() => window.app.calendarUI.showNotesModal());
+    await sleep(150);
+    const notesOpen = await page.evaluate(
+      () => document.getElementById("notesModal").style.display === "block"
+    );
+    await page.keyboard.press("Escape");
+    await sleep(200);
+    const notesClosed = await page.evaluate(
+      () => document.getElementById("notesModal").style.display !== "block"
+    );
+    check("Escape closes Notes modal", notesOpen && notesClosed);
+
     // Clean up everything this phase added so the PIN phase below sees a
     // dataset it recognises.
     await page.evaluate(() => {
@@ -1740,7 +1824,7 @@ async function dismissAlert(page) {
       const transactions = store.getTransactions();
       Object.keys(transactions).forEach((date) => {
         for (let i = transactions[date].length - 1; i >= 0; i--) {
-          if (/^UI (Grocery Bucket|Groceries)$/.test(transactions[date][i].description || "")) {
+          if (/^UI (Grocery Bucket|Groceries|Single Draw|Coffee Seven)/.test(transactions[date][i].description || "")) {
             store.deleteTransaction(date, i);
           }
         }

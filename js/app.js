@@ -422,6 +422,10 @@ class CashflowApp {
           return;
         }
 
+        if (t.recurringId && this.store.isTransactionSkipped(date, t.recurringId)) {
+          return;
+        }
+
         if (t._lastModified) {
           // Entries the user actually entered or modified.
           items.push({ date, transaction: t });
@@ -595,8 +599,9 @@ class CashflowApp {
 
   openDayFromRecent(dateString) {
     this.hideRecentTransactions();
-    const [year, month] = dateString.split("-").map(Number);
-    const targetMonth = new Date(year, month - 1, 1);
+    const parsed = Utils.parseDateString(dateString);
+    if (!parsed) return;
+    const targetMonth = new Date(parsed.getFullYear(), parsed.getMonth(), 1);
     const current = this.calendarUI.currentDate;
     if (
       targetMonth.getFullYear() !== current.getFullYear() ||
@@ -612,9 +617,9 @@ class CashflowApp {
   // openDayFromRecent, the reconcile modal stays open underneath (the day modal
   // stacks on top) so the user can edit a day and return to the report.
   openDayFromReconcile(dateString) {
-    if (!dateString) return;
-    const [year, month] = dateString.split("-").map(Number);
-    const targetMonth = new Date(year, month - 1, 1);
+    const parsed = Utils.parseDateString(dateString);
+    if (!parsed) return;
+    const targetMonth = new Date(parsed.getFullYear(), parsed.getMonth(), 1);
     const current = this.calendarUI.currentDate;
     if (
       targetMonth.getFullYear() !== current.getFullYear() ||

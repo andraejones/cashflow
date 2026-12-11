@@ -57,7 +57,7 @@ Object.assign(TransactionUI.prototype, {
     // way it must be on/after that date.
     const closeoutEl = document.getElementById(`edit-closeout-${date}-${index}`);
     let editedCloseout;
-    if (closeoutEl) {
+    if (closeoutEl && type === "expense") {
       editedCloseout = closeoutEl.value || newDate;
       if (editedCloseout < newDate) {
         Utils.showNotification(
@@ -127,6 +127,28 @@ Object.assign(TransactionUI.prototype, {
       if (hasBalanceConflict(newDate)) {
         Utils.showNotification(
           "Only one balance transaction is allowed per day.",
+          "error"
+        );
+        return;
+      }
+    }
+
+    if (
+      closeoutEl &&
+      type === "expense" &&
+      transaction.allocated === true &&
+      transaction.movedFrom &&
+      transaction.originalRecurringId
+    ) {
+      const periodPin = this._movedRollingPeriodCloseout(
+        transaction.originalRecurringId,
+        transaction.movedFrom,
+        null,
+        transaction.movedFrom
+      );
+      if (periodPin && periodPin.closeoutDate && editedCloseout > periodPin.closeoutDate) {
+        Utils.showNotification(
+          `Close-out date can't extend past the end of this allocation period (${Utils.formatDisplayDate(periodPin.closeoutDate)}).`,
           "error"
         );
         return;
@@ -250,12 +272,78 @@ Object.assign(TransactionUI.prototype, {
         } else if (transaction.movedFrom && transaction.originalRecurringId) {
           // One-time that was previously moved from a recurring
           if (newDate === transaction.movedFrom) {
-            // Moving back to original date — restore recurring occurrence
+            // Moving back to original date — restore recurring occurrence and
+            // preserve any edits, bank/settle status, or bucket draws.
             this.store.cancelMoveTransaction(transaction.originalRecurringId, transaction.movedFrom);
             if (this.recurringManager.isTransactionSkipped(transaction.movedFrom, transaction.originalRecurringId)) {
               this.recurringManager.toggleSkipTransaction(transaction.movedFrom, transaction.originalRecurringId);
             }
+            const parsedTarget = Utils.parseDateString(newDate);
+            if (parsedTarget) {
+              this.recurringManager.applyRecurringTransactions(
+                parsedTarget.getFullYear(),
+                parsedTarget.getMonth()
+              );
+            }
+            const restoredList = this.store.getTransactions()[newDate] || [];
+            const restoredIndex = restoredList.findIndex(
+              (r) => r && r.recurringId === transaction.originalRecurringId
+            );
+            const restored = restoredIndex !== -1 ? restoredList[restoredIndex] : null;
+            if (restored && type === "expense" && transaction.allocated === true && restored.allocated === true) {
+              if (!restored.id) {
+                restored.id = Utils.generateUniqueId();
+              }
+              if (transaction.id) {
+                this.store.repointAllocationDraws(transaction.id, restored.id);
+              }
+            }
             this.store.deleteTransaction(date, liveIndex);
+            if (restored) {
+              const fieldsDiffer =
+                amount !== restored.amount ||
+                type !== restored.type ||
+                description !== restored.description;
+              const hasDraws =
+                type === "expense" &&
+                ((editedDraws !== null && editedDraws.length > 0) ||
+                  this.store.getAllocationDraws(transaction).length > 0);
+              const hasBankOrSettle =
+                Boolean(transaction.bankStatus) ||
+                (type === "expense" &&
+                  transaction.settled !== undefined &&
+                  transaction.settled !== restored.settled);
+              if (fieldsDiffer || hasDraws || hasBankOrSettle || (transaction.allocated === true && restored.allocated === true)) {
+                const updatedFields = {
+                  amount,
+                  type,
+                  description,
+                  modifiedInstance: true,
+                };
+                if (!restored.id) {
+                  updatedFields.id = Utils.generateUniqueId();
+                }
+                if (type !== "expense") {
+                  updatedFields.settled = undefined;
+                  if (restored.allocated === true) {
+                    updatedFields.allocated = undefined;
+                    updatedFields.autoCloseout = undefined;
+                    updatedFields.closeoutDate = undefined;
+                  }
+                } else {
+                  if (transaction.settled !== undefined) {
+                    updatedFields.settled = transaction.settled;
+                  }
+                  if (editedDraws !== null) {
+                    this._carryEditedDraws(transaction, updatedFields, editedDraws);
+                  } else {
+                    this.store.carryAllocationDraws(transaction, updatedFields);
+                  }
+                }
+                this.store.carryBankStatus(transaction, updatedFields);
+                this.store.updateTransaction(newDate, restoredIndex, updatedFields);
+              }
+            }
           } else {
             // Moving to a different date — update move info
             this.store.moveTransaction(
@@ -282,8 +370,11 @@ Object.assign(TransactionUI.prototype, {
                 reMovedTransaction.autoCloseout = true;
                 const carried =
                   editedCloseout || transaction.closeoutDate || newDate;
-                reMovedTransaction.closeoutDate =
-                  carried < newDate ? newDate : carried;
+                let clamped = carried < newDate ? newDate : carried;
+                if (rollingPin && rollingPin.closeoutDate && clamped > rollingPin.closeoutDate) {
+                  clamped = rollingPin.closeoutDate;
+                }
+                reMovedTransaction.closeoutDate = clamped;
               } else if (rollingPin) {
                 // A rolling period moved before periods were pinned: pin it
                 // now, the same way a first move would.

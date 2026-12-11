@@ -586,6 +586,12 @@ Object.assign(TransactionStore.prototype, {
         allocationId = allocation.id;
         recurringId = allocation.recurringId;
         periodDate = entry.date;
+      } else if (allocation.originalRecurringId) {
+        // Moved recurring allocation buckets carry their series/period
+        // provenance via originalRecurringId/movedFrom after becoming
+        // one-time auto-close-out copies.
+        recurringId = allocation.originalRecurringId;
+        periodDate = allocation.movedFrom || entry.date;
       }
       // The resolver already capped every share at what the expense has left to
       // give, so a later amount edit can shrink the expense under a split that

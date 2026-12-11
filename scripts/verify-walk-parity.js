@@ -81,9 +81,9 @@ global.Utils = {
   formatDisplayDate: (str) => str,
   formatAmount: (amount) => {
     const raw = typeof amount === "number" && isFinite(amount) ? amount : 0;
-    // Mirrors js/utils.js: a computed -0 (the walk's rounding produces it for a
-    // day that lands on zero by subtraction) must not render as "-0.00".
-    const n = raw === 0 ? 0 : raw;
+    // Mirrors js/utils.js: a computed -0 or sub-half-cent negative float must
+    // not render as "-0.00".
+    const n = Math.abs(raw) < 0.005 ? 0 : raw;
     return n.toLocaleString("en-US", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,

@@ -872,15 +872,6 @@ class DebtSnowballUI {
         dueDayInput
       );
     }
-    if (
-      recurrence === "semi-monthly" &&
-      Array.isArray(advancedOptions.semiMonthlyDays)
-    ) {
-      normalizedStartDate = this.replaceDayInDateString(
-        startDateInput,
-        advancedOptions.semiMonthlyDays[0]
-      );
-    }
     const startDay = this.getDayFromDateString(normalizedStartDate);
     const dueDay = !isNaN(startDay) ? startDay : 1;
     // "Last day of the month" is decided HERE, from the due day the user
@@ -906,6 +897,10 @@ class DebtSnowballUI {
     }
     if (!Number.isFinite(minPayment) || minPayment < 0) {
       Utils.showNotification("Please enter a valid minimum payment", "error");
+      return;
+    }
+    if (!Number.isFinite(interestRate) || interestRate < 0) {
+      Utils.showNotification("Please enter a valid interest rate", "error");
       return;
     }
     // The balance date: what the form would show for this balance unless the
@@ -1140,9 +1135,6 @@ class DebtSnowballUI {
       autoGenerate,
     });
     Utils.showNotification("Snowball settings saved");
-    if (autoGenerate) {
-      this.generateSnowballForCurrentMonth(false);
-    }
     this.refresh();
     this.onUpdate();
   }
@@ -1152,7 +1144,8 @@ class DebtSnowballUI {
     const snowballAdded = this.ensureSnowballPaymentForMonth(
       today.getFullYear(),
       today.getMonth(),
-      force
+      force,
+      { silent: true }
     );
     if (snowballAdded) {
       Utils.showNotification("Snowball payment generated");
@@ -1365,9 +1358,11 @@ class DebtSnowballUI {
     this._payoffDates = this.buildPayoffDateSet(projection.payoffByDebtId);
 
     let snowballAdded = false;
+    const horizonMonths = new Set();
     for (let idx = startIndex; idx <= endIndex; idx++) {
       const y = Math.floor(idx / 12);
       const m = idx % 12;
+      horizonMonths.add(`${y}-${String(m + 1).padStart(2, "0")}`);
       if (
         this.ensureSnowballPaymentForMonth(y, m, false, {
           projection,
@@ -1376,6 +1371,38 @@ class DebtSnowballUI {
       ) {
         snowballAdded = true;
       }
+    }
+
+    // Sweep future snowballGenerated rows whose snowballMonth fell outside the
+    // reconciled [startIndex..endIndex] horizon (e.g. materialized when viewing
+    // a later month before autoGenerate was turned off or a payoff moved earlier).
+    const projectionStartString = Utils.formatDateString(
+      new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1)
+    );
+    const transactions = this.store.getTransactions();
+    let sweptOutOfHorizon = false;
+    Object.keys(transactions).forEach((dateKey) => {
+      if (dateKey < projectionStartString) return;
+      const list = transactions[dateKey];
+      if (!Array.isArray(list)) return;
+      const filtered = list.filter((t) => {
+        if (!t || t.snowballGenerated !== true) return true;
+        if (horizonMonths.has(t.snowballMonth)) return true;
+        if (!includeExtra && t.snowballForced === true) return true;
+        this.store.trackDeletedTransaction(t.id);
+        sweptOutOfHorizon = true;
+        return false;
+      });
+      if (filtered.length !== list.length) {
+        if (filtered.length === 0) {
+          delete transactions[dateKey];
+        } else {
+          transactions[dateKey] = filtered;
+        }
+      }
+    });
+    if (sweptOutOfHorizon) {
+      this.store.saveData(false);
     }
 
     // Render the plan once, for the viewed month, from the shared projection —

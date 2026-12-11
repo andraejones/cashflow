@@ -2252,12 +2252,12 @@ class RecurringTransactionManager {
           modifiedInstance: true,
         });
         // Nothing left for a new series to carry: the old one ends (or runs
-        // out of occurrences) before the next occurrence.
-        const nextString = Utils.formatDateString(scheduledStart);
+        // out of occurrences) before the next occurrence's landing date.
+        const nextLandingString = Utils.formatDateString(splitLanding);
         const endedBefore =
           typeof recurringTransaction.endDate === "string" &&
           recurringTransaction.endDate &&
-          recurringTransaction.endDate < nextString;
+          recurringTransaction.endDate < nextLandingString;
         const exhausted =
           recurringTransaction.maxOccurrences &&
           recurringTransaction.maxOccurrences -
@@ -2359,7 +2359,7 @@ class RecurringTransactionManager {
         const originalEndDate = Utils.parseDateString(
           recurringTransaction.endDate
         );
-        if (originalEndDate >= scheduledStart) {
+        if (originalEndDate && originalEndDate >= splitLanding) {
           newRecurringTransaction.endDate = recurringTransaction.endDate;
         }
       }

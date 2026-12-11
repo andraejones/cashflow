@@ -381,6 +381,20 @@ class TransactionStore {
     if (this.transactions[date] && this.transactions[date][index]) {
       const target = this.transactions[date][index];
       target.settled = isSettled;
+      // Keep an existing explicit bankStatus in step with settled (only a
+      // cleared expense is settled). Do not stamp bankStatus if it was absent,
+      // so unstamped pre-anchor rows stay absorbed by the anchor.
+      if (
+        target.type === "expense" &&
+        target.allocated !== true &&
+        TransactionStore.BANK_STATUSES.includes(target.bankStatus)
+      ) {
+        if (isSettled === true) {
+          target.bankStatus = "cleared";
+        } else if (isSettled === false && target.bankStatus === "cleared") {
+          target.bankStatus = "pending";
+        }
+      }
       target._lastModified = new Date().toISOString();
       if (target.recurringId) {
         target.modifiedInstance = true;

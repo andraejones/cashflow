@@ -618,7 +618,8 @@ Object.assign(TransactionUI.prototype, {
               drawEditor,
               date,
               t,
-              `edit-amount-${date}-${index}`
+              `edit-amount-${date}-${index}`,
+              amountInput
             );
             // Only surface the control when there's something to choose (a live
             // bucket) or an existing link to preserve — populate counts both.

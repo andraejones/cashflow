@@ -634,7 +634,7 @@ Object.assign(DebtSnowballUI.prototype, {
       });
     });
 
-    const epsilon = 0.01;
+    const epsilon = 0.005;
     let changed = false;
     const recurringById = new Map(
       this.store.getRecurringTransactions().map((rt) => [rt.id, rt])
@@ -734,8 +734,9 @@ Object.assign(DebtSnowballUI.prototype, {
           continue;
         }
         if (amount > remaining + epsilon) {
-          if (Math.abs(amount - remaining) > epsilon || transaction.hidden === true) {
-            transaction.amount = remaining;
+          const roundedRemaining = Math.round(remaining * 100) / 100;
+          if (Math.abs(amount - roundedRemaining) > epsilon || transaction.hidden === true) {
+            transaction.amount = roundedRemaining;
             transaction.hidden = false;
             markModified(transaction);
             changed = true;
@@ -750,7 +751,7 @@ Object.assign(DebtSnowballUI.prototype, {
             markModified(transaction);
             changed = true;
           }
-          remaining -= amount;
+          remaining = Math.round((remaining - amount) * 100) / 100;
         }
       }
     });
@@ -771,7 +772,7 @@ Object.assign(DebtSnowballUI.prototype, {
     expectedPayments.forEach((payment) => {
       expectedByDebtId.set(payment.debtId, { ...payment, matched: false });
     });
-    const epsilon = 0.01;
+    const epsilon = 0.005;
     let changed = false;
     let snowballAdded = false;
 

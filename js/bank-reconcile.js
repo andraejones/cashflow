@@ -588,22 +588,28 @@ class BankReconcileUI {
       if (a.snowballGenerated) return;
       const posted = b.postedDate || b.date;
       const crossedAnchor = this._anchorBetween(a.date, posted);
+      const targetCrossesAnchor = this._anchorBetween(b.date, posted);
+      const usePosted = Boolean(crossedAnchor || targetCrossesAnchor);
       if (!crossedAnchor && (a.date === b.date || a.date === posted)) return;
       // An ordinary drift disagrees with both bank dates; re-dating to the
       // transaction date is the long-standing behavior. An anchor-crossing
-      // pair must land on the POSTED date instead — the transaction date is
-      // the absorbed side of the anchor, which is where it already sits.
+      // pair (or a pair whose bank transaction date sits behind an anchor
+      // before its posted date) must land on the POSTED date instead so it
+      // doesn't move onto the absorbed side of the anchor.
       const ordinaryDrift = a.date !== b.date && a.date !== posted;
       dateDrifted.push({
         bank: b,
         app: a,
         crossedAnchor,
-        targetDate: crossedAnchor ? posted : b.date,
+        targetDate: usePosted ? posted : b.date,
         // A series shift moves the whole schedule, which can only express a
         // transaction-date change — it has no way to say "posts a day later".
         // A pure anchor crossing is a posting lag, not a mis-scheduled series,
         // so offer only the per-instance move there.
-        seriesShiftable: ordinaryDrift && this._seriesShiftable(a, recurringById),
+        seriesShiftable:
+          ordinaryDrift &&
+          !targetCrossesAnchor &&
+          this._seriesShiftable(a, recurringById),
       });
     });
 
@@ -1717,6 +1723,9 @@ class BankReconcileUI {
     };
     if (transaction.type === "expense") {
       transaction.settled = settled !== false;
+      if (settled === false) {
+        transaction.bankStatus = "pending";
+      }
     }
     const date = settled !== false ? bankRow.postedDate || bankRow.date : bankRow.date;
     this.store.addTransaction(date, transaction);
@@ -1795,33 +1804,60 @@ class BankReconcileUI {
       updates.endDate = this._shiftIso(rec.endDate, delta);
     }
     this.store.updateRecurringTransaction(rec.id, updates);
-    // A materialized MODIFIED instance at the old date survives re-expansion
-    // (hand-edits are preserved by design), so it would duplicate the instance
-    // the shifted series regenerates on the new day. Relocate it to the bank
-    // date instead — its occurrence key (recurringId-newDate) then matches the
-    // regenerated slot and suppresses the duplicate, keeping the user's edit.
-    // Pure expansions need nothing; the cache invalidation in _afterMutation
-    // clears and regenerates them.
-    const instIndex = this._currentIndex(pair.app);
-    if (instIndex !== -1) {
-      const transactions = this.store.getTransactions();
-      const list = transactions[pair.app.date];
-      const inst = list && list[instIndex];
-      if (inst && inst.modifiedInstance === true) {
-        list.splice(instIndex, 1);
+    // Materialized MODIFIED instances at old dates survive re-expansion
+    // (hand-edits are preserved by design), so leaving any behind would
+    // duplicate the instances the shifted series regenerates on the new days.
+    // Snapshot and relocate every modified instance and skip for this series
+    // by `delta`, dropping stale `originalDate` so occurrence keys match the
+    // regenerated slots. Pure expansions need nothing; _afterMutation clears
+    // and regenerates them.
+    const transactions = this.store.getTransactions();
+    const toRelocate = [];
+    Object.keys(transactions).forEach((oldDate) => {
+      const list = transactions[oldDate];
+      if (!Array.isArray(list)) return;
+      list.forEach((inst) => {
+        if (inst && inst.recurringId === rec.id && inst.modifiedInstance === true) {
+          toRelocate.push({ oldDate, inst });
+        }
+      });
+    });
+    const nowIso = new Date().toISOString();
+    toRelocate.forEach(({ oldDate, inst }) => {
+      const list = transactions[oldDate];
+      const idx = list ? list.indexOf(inst) : -1;
+      if (idx !== -1) {
+        list.splice(idx, 1);
         if (list.length === 0) {
-          delete transactions[pair.app.date];
+          delete transactions[oldDate];
         }
-        // _seriesShiftable excludes business-day-adjusted series, so any
-        // originalDate here is stale bookkeeping — drop it, or the occurrence
-        // key would still point at the old date and the duplicate would return.
-        delete inst.originalDate;
-        inst._lastModified = new Date().toISOString();
-        if (!transactions[pair.bank.date]) {
-          transactions[pair.bank.date] = [];
-        }
-        transactions[pair.bank.date].push(inst);
       }
+      // _seriesShiftable excludes business-day-adjusted series, so any
+      // originalDate here is stale bookkeeping — drop it, or the occurrence
+      // key would still point at the old date and the duplicate would return.
+      delete inst.originalDate;
+      inst._lastModified = nowIso;
+      const newDate = this._shiftIso(oldDate, delta);
+      if (!transactions[newDate]) {
+        transactions[newDate] = [];
+      }
+      transactions[newDate].push(inst);
+    });
+
+    const skippedMap =
+      typeof this.store.getSkippedTransactions === "function"
+        ? this.store.getSkippedTransactions()
+        : this.store.skippedTransactions;
+    if (skippedMap && typeof skippedMap === "object") {
+      const skippedDates = Object.keys(skippedMap).filter(
+        (d) => Array.isArray(skippedMap[d]) && skippedMap[d].includes(rec.id)
+      );
+      skippedDates.forEach((oldDate) => {
+        this.store.setTransactionSkipped(oldDate, rec.id, false);
+      });
+      skippedDates.forEach((oldDate) => {
+        this.store.setTransactionSkipped(this._shiftIso(oldDate, delta), rec.id, true);
+      });
     }
     Utils.showNotification(
       `Series moved — now recurring from ${this._shortDate(updates.startDate)}.`

@@ -70,6 +70,18 @@ class CalendarUI {
     if (notesCloseBtn) {
       notesCloseBtn.addEventListener("click", () => this.hideNotesModal());
     }
+    if (notesModal) {
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key !== "Escape") return;
+          if (ModalManager.topModal() !== notesModal) return;
+          event.stopPropagation();
+          this.hideNotesModal();
+        },
+        true
+      );
+    }
     // Use event delegation for day clicks to avoid memory leaks. Shared
     // between the grid and agenda views - only real days carry data-date.
     const calendarDays = document.getElementById("calendarDays");
@@ -981,6 +993,13 @@ class CalendarUI {
   hideNotesModal() {
     const modal = document.getElementById("notesModal");
     if (!modal) return;
+    if (
+      document.activeElement &&
+      modal.contains(document.activeElement) &&
+      typeof document.activeElement.blur === "function"
+    ) {
+      document.activeElement.blur();
+    }
     modal.style.display = "none";
     modal.setAttribute("aria-hidden", "true");
     ModalManager.closeModal(modal);

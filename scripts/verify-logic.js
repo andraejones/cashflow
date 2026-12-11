@@ -75,9 +75,9 @@ global.Utils = {
   formatDisplayDate: (str) => str,
   formatAmount: (amount) => {
     const raw = typeof amount === "number" && isFinite(amount) ? amount : 0;
-    // Mirrors js/utils.js: a computed -0 (the walk's rounding produces it for a
-    // day that lands on zero by subtraction) must not render as "-0.00".
-    const n = raw === 0 ? 0 : raw;
+    // Mirrors js/utils.js: a computed -0 or sub-half-cent negative float must
+    // not render as "-0.00".
+    const n = Math.abs(raw) < 0.005 ? 0 : raw;
     return n.toLocaleString("en-US", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
@@ -6416,7 +6416,7 @@ console.log("TEST 81: The Harness Utils Stubs Match The Real Utils");
 
   // Agreement is not correctness: both sides could be wrong together. Money
   // formatting has exactly one absolute rule — a zero never wears a minus sign.
-  [-0, 0, Math.round((0.01 + 0.06 - 0.07) * 100) / 100].forEach((zero) => {
+  [-0, 0, -0.004, 0.01 + 0.06 - 0.07, Math.round((0.01 + 0.06 - 0.07) * 100) / 100].forEach((zero) => {
     const shown = realUtils.formatAmount(zero);
     if (shown !== "0.00") {
       throw new Error(
@@ -14802,6 +14802,203 @@ console.log("TEST 161: The Day List Is Ordered For Reading, And Carried Holds We
   }
 }
 
+console.log("TEST 162: Runtime Audit Regression Suite");
+{
+  const assert = require("assert");
+  const clock = __balanceAsOfClock();
+  const stores = [];
+  try {
+    clock.at(2026, 5, 25);
+
+    // 1. setTransactionSettled keeps an explicit bankStatus in sync, without
+    //    stamping rows that had no bankStatus.
+    {
+      localStorage.clear();
+      const s = new TransactionStore();
+      stores.push(s);
+      s.resetData();
+      s.addTransaction("2026-06-05", {
+        amount: 25, type: "expense", description: "Explicit Hold",
+        settled: false, bankStatus: "pending",
+      });
+      s.addTransaction("2026-06-05", {
+        amount: 30, type: "expense", description: "Unstamped Hold",
+        settled: false,
+      });
+      s.setTransactionSettled("2026-06-05", 0, true);
+      s.setTransactionSettled("2026-06-05", 1, true);
+      const list = s.getTransactions()["2026-06-05"];
+      assert.strictEqual(list[0].bankStatus, "cleared", "settling updates explicit pending -> cleared");
+      assert.strictEqual(list[1].bankStatus, undefined, "settling leaves absent bankStatus unset");
+      s.setTransactionSettled("2026-06-05", 0, false);
+      assert.strictEqual(list[0].bankStatus, "pending", "unsettling reverts cleared -> pending");
+    }
+
+    // 2. _applyAllocationDraws preserves provenance when drawing from a moved
+    //    recurring allocation bucket (originalRecurringId / movedFrom).
+    {
+      localStorage.clear();
+      const s = new TransactionStore();
+      stores.push(s);
+      s.resetData();
+      const bucketId = s.addTransaction("2026-06-03", {
+        amount: 100, type: "expense", description: "Moved Groceries",
+        allocated: true, settled: true, autoCloseout: true, closeoutDate: "2026-06-30",
+        movedFrom: "2026-06-01", originalRecurringId: "rt-groceries",
+      });
+      s.addTransaction("2026-06-05", {
+        amount: 40, type: "expense", description: "Market",
+        allocationDraws: [{ allocationId: bucketId, amount: null }],
+      });
+      const spend = s.getTransactions()["2026-06-05"][0];
+      const draws = s.getAllocationDraws(spend);
+      assert.strictEqual(draws[0].recurringId, "rt-groceries");
+      assert.strictEqual(draws[0].periodDate, "2026-06-01");
+    }
+
+    // 3. editTransaction("future") compares endDate against splitLanding, not
+    //    scheduledStart, so an adjusted final payment keeps its endDate.
+    {
+      localStorage.clear();
+      const s = new TransactionStore();
+      stores.push(s);
+      s.resetData();
+      const rm = new RecurringTransactionManager(s);
+      const recId = rm.addRecurringTransaction({
+        startDate: "2026-09-01", endDate: "2026-10-30",
+        amount: 100, type: "expense", description: "Bill",
+        recurrence: "monthly", businessDayAdjustment: "previous",
+      });
+      rm.applyRecurringTransactions(2026, 9); // Oct 2026 (Nov 1 Sun -> Oct 30 Fri)
+      const list = s.getTransactions()["2026-10-30"];
+      const idx = list.findIndex((t) => t.recurringId === recId);
+      assert.ok(idx !== -1, "setup: Nov 1 occurrence landed on 2026-10-30");
+      rm.editTransaction("2026-10-30", idx, { amount: 110, type: "expense", description: "Bill" }, "future");
+      const newSeries = s.getRecurringTransactions().find((r) => r.id !== recId);
+      assert.ok(newSeries, "new series created for split");
+      assert.strictEqual(newSeries.endDate, "2026-10-30", "split series preserves landing-date endDate");
+    }
+
+    // 4. BankReconcileUI: _shiftSeries relocates all modifiedInstance rows;
+    //    dateDrifted uses postedDate when b.date is behind an anchor;
+    //    _addBankRow(..., false) stamps bankStatus: "pending".
+    {
+      localStorage.clear();
+      const s = new TransactionStore();
+      stores.push(s);
+      s.resetData();
+      const rm = new RecurringTransactionManager(s);
+      const ui = new BankReconcileUI(s, rm);
+      const recId = rm.addRecurringTransaction({
+        startDate: "2026-06-01", amount: 20, type: "expense",
+        description: "Gym", recurrence: "weekly",
+      });
+      rm.applyRecurringTransactions(2026, 5);
+      // Promote first two occurrences to modifiedInstance (as _stampBankStatuses does)
+      s.setTransactionBankStatus("2026-06-01", 0, "cleared");
+      s.setTransactionBankStatus("2026-06-08", 0, "cleared");
+      const app1 = s.getTransactions()["2026-06-01"][0];
+      ui._shiftSeries({
+        app: { date: "2026-06-01", id: app1.id, recurringId: recId, amount: 20, description: "Gym", type: "expense" },
+        bank: { date: "2026-06-02" },
+      });
+      rm.applyRecurringTransactions(2026, 5);
+      const june8 = (s.getTransactions()["2026-06-08"] || []).filter((t) => t.recurringId === recId);
+      const june9 = (s.getTransactions()["2026-06-09"] || []).filter((t) => t.recurringId === recId);
+      assert.strictEqual(june8.length, 0, "old modifiedInstance on 6/8 was relocated");
+      assert.strictEqual(june9.length, 1, "shifted series has exactly one occurrence on 6/9");
+
+      // _addBankRow pending hold stamps explicit bankStatus: "pending"
+      s.addTransaction("2026-06-14", { amount: 500, type: "balance", description: "Ending Balance" });
+      ui._addBankRow({ date: "2026-06-14", postedDate: null, description: "HOLD CAFE", signed: -12 }, false);
+      const addedHold = s.getTransactions()["2026-06-14"].find((t) => t.type === "expense");
+      assert.strictEqual(addedHold.bankStatus, "pending", "pending bank row gets explicit bankStatus");
+
+      // dateDrifted with b.date <= anchor < posted < a.date picks postedDate
+      s.addTransaction("2026-06-16", { amount: 50, type: "expense", description: "Utilities" });
+      ui._run([
+        { date: "2026-06-14", postedDate: "2026-06-15", description: "UTILITIES", signed: -50, pending: false },
+      ]);
+      const drift = ui.result.dateDrifted.find((d) => d.app.description === "Utilities");
+      assert.ok(drift, "drift detected");
+      assert.strictEqual(drift.targetDate, "2026-06-15", "targetDate avoids absorbed pre-anchor b.date");
+      assert.strictEqual(drift.seriesShiftable, false);
+    }
+
+    // 5. DebtSnowball: semi-monthly dueStartDate preserved, negative interest rejected,
+    //    $0.01 minimum/payoff kept, stale snowballGenerated rows beyond horizon swept.
+    {
+      localStorage.clear();
+      const s = new TransactionStore();
+      stores.push(s);
+      s.resetData();
+      const rm = new RecurringTransactionManager(s);
+      const cs = new CalculationService(s, rm);
+      const ds = new DebtSnowballUI(s, rm, () => {}, cs);
+      const prevDoc = global.document;
+      const inputs = {
+        debtNameInput: { value: "Semi Debt" },
+        debtBalanceInput: { value: "500" },
+        debtMinPaymentInput: { value: "50" },
+        debtRecurrenceInput: { value: "semi-monthly" },
+        debtStartDateInput: { value: "2026-06-15" },
+        debtDueDayInput: { value: "1" },
+        debtDueDayPatternInput: { value: "" },
+        debtInterestInput: { value: "-3" },
+        debtPayoffPriorityInput: { value: "" },
+        debtBalanceAsOfInput: { value: "2026-06-25" },
+      };
+      Object.assign(ds, inputs);
+      ds.collectDebtAdvancedOptions = () => ({ semiMonthlyDays: [1, 15], semiMonthlyLastDay: false });
+      ds.saveDebt();
+      assert.strictEqual(s.getDebts().length, 0, "negative interestRate is rejected");
+
+      ds.debtInterestInput.value = "0";
+      ds.saveDebt();
+      assert.strictEqual(s.getDebts().length, 1, "valid semi-monthly debt saved");
+      assert.strictEqual(s.getDebts()[0].dueStartDate, "2026-06-15", "semi-monthly start date preserved");
+
+      // $0.01 minimum is not dropped by 0.005 epsilon & remaining rounds cleanly
+      const debtId = s.addDebt({
+        name: "Penny Debt", balance: 100.10, minPayment: 50.05, dueDay: 1,
+        recurrence: "monthly", dueStartDate: "2026-06-01", interestRate: 0,
+      });
+      ds.ensureMinimumPaymentRecurring(s.getDebts().find((d) => d.id === debtId));
+      s.addTransaction("2026-06-26", {
+        amount: 50.05, type: "expense", description: "Penny Min",
+        debtId, debtRole: "minimum", recurringId: "r-penny", modifiedInstance: false,
+      });
+      ds.adjustMinimumPaymentTransactions(2026, 5, { [debtId]: 0.01 });
+      const pennyRow = s.getTransactions()["2026-06-26"][0];
+      assert.strictEqual(pennyRow.hidden, false, "$0.01 minimum is not hidden");
+      assert.strictEqual(pennyRow.amount, 0.01);
+
+      // Out-of-horizon stale snowballGenerated rows are swept
+      s.setDebtSnowballSettings({ dailyFloor: 0, extraPaymentStartMonth: "", autoGenerate: false });
+      s.addTransaction("2028-03-15", {
+        id: "stale-horizon-snow", amount: 50, type: "expense",
+        description: "Snowball Payoff: Penny Debt", debtId, debtRole: "snowball",
+        debtName: "Penny Debt", snowballMonth: "2028-03", snowballGenerated: true,
+      });
+      ds.ensureSnowballPaymentsForHorizon(2026, 5);
+      assert.strictEqual(
+        (s.getTransactions()["2028-03-15"] || []).length,
+        0,
+        "stale snowballGenerated row beyond horizon was swept"
+      );
+      assert.ok(
+        s._deletedItems.transactions.some((d) => d.id === "stale-horizon-snow"),
+        "swept out-of-horizon row was tombstoned"
+      );
+    }
+
+    console.log("✅ Runtime audit regression checks passed");
+  } finally {
+    clock.restore();
+    stores.forEach((st) => st.cancelPendingSave());
+  }
+}
+
 // Run the async network tests sequentially (shared global.fetch mock): TEST 32
 // first, then TEST 30, which prints the final banner.
 async function runUnreadableGistTest() {
@@ -14878,7 +15075,55 @@ async function runRuntimeTailTests() {
   assert.strictEqual(puts, 1);
 }
 
+async function runLoadNeedsResyncTest() {
+  console.log('TEST 163: loadFromCloud Keeps Pending Flag When Merge Needs Resync');
+  const assert = require('assert');
+  const previousFetch = global.fetch;
+  const previousQuery = global.document.querySelector;
+  global.document.querySelector = () => null;
+  localStorage.clear();
+  const s = new TransactionStore();
+  const sync = new CloudSync(s, () => {});
+  try {
+    sync.autoSyncEnabled = true;
+    sync.getCloudCredentialsAsync = async () => ({ token: 'test', gistId: 'test' });
+    s.addTransaction('2026-06-05', { amount: 12, type: 'expense', description: 'Local Edit' });
+    s.flushPendingSave();
+    sync._lastSyncTime = new Date(Date.now() - 60000);
+    const remote = {
+      transactions: {
+        '2026-06-06': [{ id: 'remote-1', amount: 15, type: 'expense', description: 'Remote Edit', _lastModified: new Date().toISOString() }],
+      },
+      monthlyBalances: {},
+      recurringTransactions: [],
+      skippedTransactions: {},
+      debts: [],
+      cashInfusions: [],
+      monthlyNotes: {},
+      movedTransactions: {},
+      debtSnowballSettings: {},
+      lastUpdated: new Date().toISOString(),
+    };
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => '"etag-remote"' },
+      json: async () => ({ files: { 'cashflow_data.json': { content: JSON.stringify(remote) } } }),
+    });
+    await sync.loadFromCloud(true);
+    assert.strictEqual(sync.hasPendingCloudSave(), true, 'needsResync must keep hasPendingCloudSave() true before deferred push');
+    sync.cancelPendingCloudSave();
+    console.log('✅ loadFromCloud preserves pending save state until deferred push lands');
+  } finally {
+    sync.cancelPendingCloudSave();
+    s.cancelPendingSave();
+    global.fetch = previousFetch;
+    global.document.querySelector = previousQuery;
+  }
+}
+
 runRuntimeTailTests()
+  .then(runLoadNeedsResyncTest)
   .then(runUnreadableGistTest)
   .then(runReplaceRemoteTest)
   .then(runBackupAbortTest)

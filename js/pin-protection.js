@@ -488,6 +488,7 @@ class PinProtection {
       (this.lastUnlockMethod === null && this.isWebAuthnEnabled());
 
     if (tryBiometric) {
+      let storedPinInvalid = false;
       try {
         const biometricResult = await this.authenticateWebAuthn();
         if (biometricResult) {
@@ -505,6 +506,7 @@ class PinProtection {
             return true;
           }
           // Stored PIN invalid/missing, fall through to PIN dialog
+          storedPinInvalid = true;
           console.log("Stored PIN invalid, falling back to PIN entry");
         }
       } catch (error) {
@@ -512,12 +514,17 @@ class PinProtection {
         console.log("Biometric auth failed:", error.name);
       }
 
-      // If the user originally signed in with biometrics, do not fall through
-      // to PIN entry — keep prompting biometrics.
-      if (requireBiometric) {
+      // If the user originally signed in with biometrics and stored PIN is
+      // still usable, keep prompting biometrics rather than falling through.
+      if (requireBiometric && !storedPinInvalid) {
         return this.promptUnlock();
       }
     }
+
+    // Ensure #appModal is free before showUnlockDialog() claims it (it does
+    // not preempt an active dialog, e.g. if an earlier alert/prompt was
+    // preempted by a cloud-sync error dialog).
+    await this._awaitSharedModalFree();
 
     // PIN-based unlock path (also reached when biometric is unavailable on first
     // unlock or when biometric stored PIN was invalid).
@@ -811,7 +818,14 @@ class PinProtection {
       return;
     }
     if (this.isWebAuthnEnabled()) {
-      await this.storePinForBiometrics(newPin);
+      try {
+        await this.storePinForBiometrics(newPin);
+      } catch (error) {
+        console.error("Could not update biometric PIN:", error);
+        try {
+          localStorage.removeItem("biometric_pin");
+        } catch (e) {}
+      }
     }
     await Utils.showModalAlert("PIN updated", "Change PIN");
   }
