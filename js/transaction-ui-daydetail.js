@@ -115,7 +115,7 @@ Object.assign(TransactionUI.prototype, {
     const txnId = t.id;
     const cycle = () => {
       const current = this.store.getTransactions()[date] || [];
-      const resolvedIndex = txnId ? current.findIndex((x) => x.id === txnId) : index;
+      const resolvedIndex = this._liveTransactionIndex(date, index, txnId, t.recurringId);
       const target = current[resolvedIndex];
       if (!target) return;
       const next = NEXT[this.store.getBankStatus(target)];
@@ -713,7 +713,7 @@ Object.assign(TransactionUI.prototype, {
           saveButton.setAttribute("aria-label", "Save changes");
           saveButton.textContent = "Save";
           saveButton.addEventListener("click", () => {
-            this.saveEdit(date, index, t.id);
+            this.saveEdit(date, index, t.id, t.recurringId);
           });
           editForm.appendChild(saveButton);
 
@@ -752,12 +752,12 @@ Object.assign(TransactionUI.prototype, {
           }
           if (deleteBtn) {
             deleteBtn.addEventListener("click", () =>
-              this.deleteTransaction(date, index, t.id)
+              this.deleteTransaction(date, index, t.id, t.recurringId)
             );
             deleteBtn.addEventListener("keydown", (event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                this.deleteTransaction(date, index, t.id);
+                this.deleteTransaction(date, index, t.id, t.recurringId);
               }
             });
           }
@@ -812,16 +812,8 @@ Object.assign(TransactionUI.prototype, {
           } else if (settleBtn) {
             const txnId = t.id;
             const toggleSettled = () => {
-              // Resolve the current index from the store. The closure-captured index
-              // can become stale if applyRecurringTransactions reorders the array
-              // between render and click (e.g. when recurring instances re-expand).
               const current = this.store.getTransactions()[date] || [];
-              let resolvedIndex = txnId
-                ? current.findIndex((x) => x.id === txnId)
-                : -1;
-              if (!txnId) {
-                resolvedIndex = index;
-              }
+              const resolvedIndex = this._liveTransactionIndex(date, index, txnId, t.recurringId);
               const target = current[resolvedIndex];
               if (!target) {
                 return;
@@ -908,30 +900,38 @@ Object.assign(TransactionUI.prototype, {
             settleBtn.setAttribute("role", "button");
             settleBtn.setAttribute("tabindex", "0");
             settleBtn.textContent = "Settle";
+            // A sync can replace rows while the modal or confirmation is open.
+            // Recheck carry eligibility and the details the user acted on. Pure
+            // expansions have no persisted id, so use their series and date.
+            const { id, recurringId, amount, description } = u.transaction;
+            const resolveCarried = () => {
+              const live = this.calculationService.getCarriedUnsettledList(date).find(
+                ({ date: source, transaction: t }) =>
+                  source === u.date && t.recurringId === recurringId &&
+                  (id ? t.id === id : recurringId && !t.id) &&
+                  t.amount === amount && t.description === description
+              );
+              if (!live) {
+                this.showTransactionDetails(date);
+                Utils.showNotification("Transaction changed. Review the updated list.", "error");
+              }
+              return live;
+            };
             const doSettle = () => {
+              const live = resolveCarried();
+              if (!live) return;
+              const { index: currentIndex, transaction } = live;
               if (isRecurringItem) {
-                // Recurring: move occurrence to the viewed date and settle there.
-                // Settling a carried-forward expense reflects when the money
-                // actually left the account, not the original scheduled date.
-                const transactions = this.store.getTransactions()[u.date] || [];
-                const currentIndex = transactions.findIndex(t =>
-                  t.recurringId === u.transaction.recurringId && t.settled === false
-                );
-                if (currentIndex === -1) {
-                  Utils.showNotification("Error: Original transaction not found", "error");
-                  this.showTransactionDetails(date);
-                  return;
-                }
-                const recId = u.transaction.recurringId;
+                const recId = transaction.recurringId;
                 this.store.deleteTransaction(u.date, currentIndex);
                 if (!this.recurringManager.isTransactionSkipped(u.date, recId)) {
                   this.recurringManager.toggleSkipTransaction(u.date, recId);
                 }
                 this.store.moveTransaction(recId, u.date, date);
                 const movedCopy = {
-                  amount: u.transaction.amount,
-                  type: u.transaction.type,
-                  description: u.transaction.description,
+                  amount: transaction.amount,
+                  type: transaction.type,
+                  description: transaction.description,
                   settled: true,
                   // Settled here = cleared on this day. Without it a moved
                   // copy reads "Not in bank" (see getBankStatus).
@@ -946,10 +946,10 @@ Object.assign(TransactionUI.prototype, {
                 // BankReconcile._relocateEntry preserves these for the same
                 // reason — the copy carries no recurringId, so
                 // cleanupOrphanedDebtMinimums leaves it be.
-                if (u.transaction.debtId) {
-                  movedCopy.debtId = u.transaction.debtId;
-                  if (u.transaction.debtRole) movedCopy.debtRole = u.transaction.debtRole;
-                  if (u.transaction.debtName) movedCopy.debtName = u.transaction.debtName;
+                if (transaction.debtId) {
+                  movedCopy.debtId = transaction.debtId;
+                  if (transaction.debtRole) movedCopy.debtRole = transaction.debtRole;
+                  if (transaction.debtName) movedCopy.debtName = transaction.debtName;
                 }
                 // Carry the whole allocation split forward. Deleting the
                 // original refunds its buckets via _reverseAllocationDraws, so
@@ -959,37 +959,30 @@ Object.assign(TransactionUI.prototype, {
                 // forfeited, the re-add's dangling-link handling keeps that as
                 // the spend's demand-history record — and drop the stale
                 // `drawn` (addTransaction recomputes it).
-                this.store.carryAllocationDraws(u.transaction, movedCopy);
+                this.store.carryAllocationDraws(transaction, movedCopy);
                 this.store.addTransaction(date, movedCopy);
               } else {
                 // One-time: delete from original date, create settled copy on viewed date
-                const transactions = this.store.getTransactions()[u.date] || [];
-                const currentIndex = transactions.findIndex(t => t.id === u.transaction.id);
-                if (currentIndex === -1) {
-                  Utils.showNotification("Error: Original transaction not found", "error");
-                  this.showTransactionDetails(date);
-                  return;
-                }
                 this.store.deleteTransaction(u.date, currentIndex);
                 const settledCopy = {
-                  amount: u.transaction.amount,
-                  type: u.transaction.type,
-                  description: u.transaction.description,
+                  amount: transaction.amount,
+                  type: transaction.type,
+                  description: transaction.description,
                   settled: true,
                   bankStatus: "cleared",
                 };
                 // Carry the debt link (see recurring branch).
-                if (u.transaction.debtId) {
-                  settledCopy.debtId = u.transaction.debtId;
-                  if (u.transaction.debtRole) settledCopy.debtRole = u.transaction.debtRole;
-                  if (u.transaction.debtName) settledCopy.debtName = u.transaction.debtName;
+                if (transaction.debtId) {
+                  settledCopy.debtId = transaction.debtId;
+                  if (transaction.debtRole) settledCopy.debtRole = transaction.debtRole;
+                  if (transaction.debtName) settledCopy.debtName = transaction.debtName;
                 }
                 // Carry the allocation split forward (see recurring branch).
-                this.store.carryAllocationDraws(u.transaction, settledCopy);
+                this.store.carryAllocationDraws(transaction, settledCopy);
                 // A carried item can itself be the moved copy of a recurring
                 // occurrence (settled once already, then marked pending again):
                 // it stays that occurrence's copy on the day it settles.
-                this.store.carryMoveProvenance(u.transaction, settledCopy, date);
+                this.store.carryMoveProvenance(transaction, settledCopy, date);
                 this.store.addTransaction(date, settledCopy);
               }
               this.showTransactionDetails(date);
@@ -1014,7 +1007,8 @@ Object.assign(TransactionUI.prototype, {
               skipBtn.setAttribute("aria-label", `Skip recurring expense`);
               skipBtn.textContent = "Skip";
               const doSkip = () => {
-                this.recurringManager.toggleSkipTransaction(u.date, u.transaction.recurringId);
+                if (!resolveCarried()) return;
+                this.recurringManager.toggleSkipTransaction(u.date, recurringId);
                 this.showTransactionDetails(date);
                 this._notifyChange();
                 Utils.showNotification("Transaction skipped");
@@ -1045,14 +1039,10 @@ Object.assign(TransactionUI.prototype, {
                   { confirmText: "Delete", cancelText: "Cancel" }
                 );
                 if (!shouldDelete) return;
-                const transactions = this.store.getTransactions()[u.date] || [];
-                const currentIndex = transactions.findIndex(t => t.id === u.transaction.id);
-                if (currentIndex === -1) {
-                  Utils.showNotification("Error: Original transaction not found", "error");
-                  this.showTransactionDetails(date);
-                  return;
-                }
-                const restoreClone = { ...transactions[currentIndex] };
+                const live = resolveCarried();
+                if (!live) return;
+                const currentIndex = live.index;
+                const restoreClone = { ...live.transaction };
                 // Same undo contract as TransactionUI.deleteTransaction.
                 const originalId = restoreClone.id;
                 delete restoreClone.id;

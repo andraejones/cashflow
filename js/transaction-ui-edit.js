@@ -21,7 +21,7 @@ Object.assign(TransactionUI.prototype, {
     }
   },
 
-  saveEdit(date, index, txnId) {
+  saveEdit(date, index, txnId, recurringId) {
     // The edit-form DOM fields are keyed by the render-time `index`, so reads
     // below keep `index`. Store mutations use `liveIndex` (re-resolved by id),
     // because a background updateUI() (close-out, roll-forward, re-expansion)
@@ -91,13 +91,7 @@ Object.assign(TransactionUI.prototype, {
     }
 
     const transactions = this.store.getTransactions();
-    let liveIndex =
-      txnId && transactions[date]
-        ? transactions[date].findIndex((x) => x.id === txnId)
-        : -1;
-    if (!txnId) {
-      liveIndex = index;
-    }
+    const liveIndex = this._liveTransactionIndex(date, index, txnId, recurringId);
     if (!transactions[date] || !transactions[date][liveIndex]) {
       console.error(`Transaction not found: date=${date}, index=${index}`);
       Utils.showNotification("Error: Transaction not found", "error");

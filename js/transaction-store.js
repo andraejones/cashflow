@@ -121,6 +121,16 @@ class TransactionStore {
         _lastModified: new Date().toISOString(),
       };
 
+      // An in-place type edit keeps the bank stamp just like a date move.
+      // Income has no settlement flag, so derive it when it becomes an expense.
+      if (existing.type !== merged.type) {
+        if (merged.type === "expense") {
+          this.carryBankStatus(merged, merged);
+        } else {
+          delete merged.settled;
+        }
+      }
+
       // Reconcile the allocation split: refund every old draw, then re-debit
       // from the merged amount/rows. Covers amount edits (re-draws against the
       // new amount), split edits, and type changes away from expense.

@@ -11925,6 +11925,32 @@ console.log("TEST 131: A Date Edit Keeps The Bank Status");
     assert.deepStrictEqual(status("2026-09-27", "Gift"), ["expected", false],
       "fix-date keeps a not-in-bank purchase not in bank");
     assert.deepStrictEqual(view(), before, "and the bank figures still don't move");
+    // Editing in place must pair settlement with the bank stamp just as
+    // moving the same row to another day does.
+    const day = "2026-09-28";
+    for (const scope of ["once", "this", "future", "all"]) {
+      for (const stamp of ["pending", "expected", "cleared"]) {
+        const description = scope + "-" + stamp;
+        const entry = { type: "income", amount: 42, description };
+        if (scope === "once") {
+          s.addTransaction(day, entry);
+        } else {
+          s.addRecurringTransaction({ ...entry, startDate: "2026-08-28", recurrence: "monthly" });
+          expand();
+        }
+        s.setTransactionBankStatus(day, at(day, description), stamp);
+        P2_saveEdit(ui, day, at(day, description), { ...entry, type: "expense", scope });
+        expand();
+        assert.strictEqual(row(day, description).type, "expense", description);
+        assert.deepStrictEqual(status(day, description), [stamp, stamp === "cleared"], description);
+        assert.strictEqual(cs.getCarriedUnsettledList("2026-09-29")
+          .some(u => u.transaction.description === description), stamp !== "cleared", description);
+        P2_saveEdit(ui, day, at(day, description), { ...entry, scope });
+        expand();
+        assert.strictEqual(row(day, description).type, "income", description);
+        assert.deepStrictEqual(status(day, description), [stamp, undefined], description);
+      }
+    }
     console.log("✅ Re-dating an entry, from the day detail or a reconcile Move, keeps its bank status");
   } finally {
     global.Date = RealDate;

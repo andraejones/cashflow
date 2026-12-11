@@ -273,16 +273,17 @@ class TransactionUI {
   }
 
 
-  async deleteTransaction(date, index, txnId) {
-    // The captured positional index can go stale if a background updateUI()
-    // shifts transactions[date] between render and click (and again across the
-    // confirm-dialog await). Re-resolve the live index by id, falling back to
-    // the captured index, both before reading and right before the mutation.
-    const liveIndexOf = () => {
-      const arr = this.store.getTransactions()[date] || [];
-      if (txnId) return arr.findIndex((x) => x.id === txnId);
-      return arr[index] ? index : -1;
-    };
+  // Re-expansion can reorder a day between render and click, or during
+  // confirmation. Pure occurrences have no row id but are unique per series/day.
+  _liveTransactionIndex(date, index, txnId, recurringId) {
+    const rows = this.store.getTransactions()[date] || [];
+    if (txnId) return rows.findIndex(t => t.id === txnId);
+    if (recurringId) return rows.findIndex(t => t.recurringId === recurringId);
+    return rows[index] ? index : -1;
+  }
+
+  async deleteTransaction(date, index, txnId, recurringId) {
+    const liveIndexOf = () => this._liveTransactionIndex(date, index, txnId, recurringId);
 
     const transactions = this.store.getTransactions();
     let liveIndex = liveIndexOf();
@@ -293,6 +294,7 @@ class TransactionUI {
     }
 
     const transaction = transactions[date][liveIndex];
+    recurringId = transaction.recurringId;
 
     if (transaction.recurringId) {
       const confirmDelete = await Utils.showModalConfirm(

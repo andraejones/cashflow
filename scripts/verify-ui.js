@@ -251,6 +251,39 @@ async function dismissAlert(page) {
         store.transactions[date][0].type = 'expense"><img src=x onerror="window.__typeInjected=true">';
         calendarUI.generateCalendar();
         results.typeEscaped = !document.querySelector('#calendarAgenda img');
+
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1);
+        const past = Utils.formatDateString(yesterday);
+        const carriedButton = (action) => {
+          ui.showTransactionDetails(date);
+          return document.querySelector('.carried-forward-transaction .' + action + '-btn');
+        };
+        store.transactions = {};
+        store.addTransaction(past, { type: 'expense', amount: 10, settled: false });
+        const settle = carriedButton('settle');
+        store.transactions[past][0] = { ...store.transactions[past][0], amount: 45 };
+        settle.click();
+        results.changed = store.transactions[past]?.[0]?.amount === 45 && !store.transactions[date]?.length;
+
+        store.transactions = {};
+        store.addTransaction(past, { type: 'expense', amount: 10, settled: false });
+        Utils.showModalConfirm = async () => {
+          store.setTransactionBankStatus(past, 0, 'cleared');
+          return true;
+        };
+        carriedButton('delete').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        results.cleared = store.transactions[past]?.[0]?.bankStatus === 'cleared';
+
+        store.transactions = {};
+        const id = store.addRecurringTransaction({ type: 'expense', amount: 10,
+          startDate: past, recurrence: 'weekly', settled: false });
+        window.app.recurringManager.applyRecurringTransactions(yesterday.getFullYear(), yesterday.getMonth());
+        const skip = carriedButton('skip');
+        window.app.recurringManager.toggleSkipTransaction(past, id);
+        skip.click();
+        results.skipped = window.app.recurringManager.isTransactionSkipped(past, id);
       } finally {
         Utils.showModalConfirm = confirm;
         store.importData(saved);
@@ -260,6 +293,9 @@ async function dismissAlert(page) {
       }
       return results;
     });
+    check('carried Settle preserves a changed expense for review', staleDayActions.changed);
+    check('carried Delete preserves a newly cleared expense', staleDayActions.cleared);
+    check('carried Skip cannot undo a newer skip', staleDayActions.skipped);
     check('stale close-out confirmation preserves the next allocation', staleDayActions.closeout);
     check('stale settle button preserves the next expense', staleDayActions.settle);
     check('imported transaction types cannot inject agenda markup', staleDayActions.typeEscaped);
@@ -394,6 +430,36 @@ async function dismissAlert(page) {
         };
         await ui.deleteTransaction(date, 0, deletedId);
         results.delete = store.transactions[date]?.length === 1 && store.transactions[date][0].amount === 20;
+
+        store.transactions = {};
+        const series = [10, 20].map(amount => store.addRecurringTransaction({
+          startDate: date, type: 'expense', amount, description: 'Bill ' + amount, recurrence: 'weekly'
+        }));
+        ui.showTransactionDetails(date);
+        const first = store.transactions[date][0];
+        const second = store.transactions[date][1];
+        if (first.id || second.id || !series.includes(first.recurringId)) throw Error('Expected pure expansions');
+        Utils.showModalConfirm = async () => {
+          store.transactions[date].reverse();
+          return false; // Delete only this occurrence.
+        };
+        document.querySelector('#modalTransactions .delete-btn').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        results.series = recurringManager.isTransactionSkipped(date, first.recurringId) &&
+          !recurringManager.isTransactionSkipped(date, second.recurringId);
+
+        const later = new Date();
+        later.setDate(later.getDate() + 7);
+        const next = Utils.formatDateString(later);
+        ui.showTransactionDetails(next);
+        const rows = store.transactions[next];
+        const editedSeries = rows[0].recurringId;
+        const untouched = rows[1].amount;
+        document.getElementById(`edit-amount-${next}-0`).value = '99';
+        rows.reverse();
+        document.querySelector(`#edit-form-${next}-0 .primary-button`).click();
+        results.seriesEdit = store.transactions[next].some(t => t.recurringId === editedSeries && t.amount === 99) &&
+          store.transactions[next].some(t => t.recurringId !== editedSeries && t.amount === untouched);
       } finally {
         console.error = logError;
         Utils.showModalConfirm = confirm;
@@ -405,6 +471,8 @@ async function dismissAlert(page) {
       return results;
     });
     check('search skips recurring definitions with unusable start dates', searchAndEditChecks.search);
+    check('recurring edit follows its series across a reorder', searchAndEditChecks.seriesEdit);
+    check('recurring delete follows its series across a reorder', searchAndEditChecks.series);
     check('stale edit form preserves the next transaction', searchAndEditChecks.edit);
     check('stale delete confirmation preserves the next transaction', searchAndEditChecks.delete);
 
