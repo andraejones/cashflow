@@ -175,12 +175,29 @@ async function dismissAlert(page) {
       (v.agenda.hidden ? v.agenda.display === "none" && v.agenda.height === 0 : true);
     check("the inactive view container takes no space", inactiveIsGone(startMode),
       `${startMode.mode}: grid ${startMode.grid.height}px / agenda ${startMode.agenda.height}px`);
-    await page.evaluate(() => window.app.calendarUI.toggleViewMode());
+    check("a new calendar has no false balance warnings",
+      await page.$(".negative-balance, .minimum-negative") === null);
+    await page.click("#gridView");
+    check("the toolbar selects the grid", await page.$eval("#gridView",
+      button => button.getAttribute("aria-pressed") === "true"));
     await sleep(400);
     const toggled = await viewSwitch();
     check("still true after toggling the view", inactiveIsGone(toggled),
       `${toggled.mode}: grid ${toggled.grid.height}px / agenda ${toggled.agenda.height}px`);
-    await page.evaluate(() => window.app.calendarUI.toggleViewMode());
+    await page.click("#agendaView");
+    const bootViewport = page.viewport();
+    await page.setViewport({ width: 320, height: 480 });
+    await page.click("#menuButton");
+    check("the final menu item is reachable on short screens", await page.evaluate(() => {
+      const menu = document.getElementById("calendarOptions");
+      menu.scrollTop = menu.scrollHeight;
+      const last = menu.querySelector(".calendar-option:last-of-type");
+      return last && last.getBoundingClientRect().bottom <= innerHeight &&
+        last.getBoundingClientRect().top >= menu.getBoundingClientRect().top &&
+        document.documentElement.scrollWidth <= innerWidth;
+    }));
+    await page.keyboard.press("Escape");
+    await page.setViewport(bootViewport);
     await sleep(400);
     check("calendar renders", boot.rendered, boot.month);
     check("menu is populated", boot.menuItems > 5, `${boot.menuItems} items`);
@@ -1694,9 +1711,8 @@ async function dismissAlert(page) {
       window.app.updateUI();
       await new Promise((r) => setTimeout(r, 200));
       const row = document.querySelector(`[data-date="${today}"]`);
-      // Contrast of the agenda figure against ITS OWN background. Today's row
-      // is an amber gradient, which the allocation purple did not read on, so
-      // the figure has to bring an opaque background of its own.
+      // Today's row can have different highlights. Check the figure against
+      // its own opaque background so the contrast is independent of the row.
       const figure = document.querySelector("#calendarAgenda .balance.free-funds");
       const luminance = (rgb) => {
         const [r, g, b] = rgb.map((v) => {

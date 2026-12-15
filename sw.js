@@ -4,7 +4,7 @@
 // goes to the network (so a fresh deploy is picked up immediately — no cache
 // version to bump); each successful response refreshes the cache, and the
 // cache only serves when the network is unreachable. Only same-origin assets
-// and Google Fonts are intercepted; GitHub API sync traffic passes through
+// are intercepted; GitHub API sync traffic passes through
 // untouched.
 
 const CACHE_NAME = "cashflow-static-v1";
@@ -71,10 +71,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  const sameOrigin = url.origin === self.location.origin;
-  const isFontHost =
-    url.hostname === "fonts.googleapis.com" || url.hostname === "fonts.gstatic.com";
-  if (!sameOrigin && !isFontHost) return;
+  if (url.origin !== self.location.origin) return;
 
   event.respondWith(
     fetch(request)

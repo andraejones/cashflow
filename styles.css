@@ -21,19 +21,19 @@
   --error-color: #e4572e;
   --error-color-contrast: #b4321e;
   /* WCAG AA compliant darker red for better contrast */
-  --ink-color: #1f2b2a;
-  --muted-color: #5f6f6a;
+  --ink-color: #192738;
+  --muted-color: #59697a;
   --surface-color: #ffffff;
-  --surface-muted: #f6f2ec;
-  --border-color: #e4dbcf;
-  --shadow-elevated: 0 22px 50px rgba(16, 28, 24, 0.2);
-  --shadow-soft: 0 10px 24px rgba(16, 28, 24, 0.12);
+  --surface-muted: #f3f5f8;
+  --border-color: #dfe5eb;
+  --shadow-elevated: 0 12px 40px rgba(24, 40, 60, 0.12);
+  --shadow-soft: 0 2px 5px rgba(24, 40, 60, 0.07);
   --radius-lg: 18px;
   --radius-md: 12px;
   --radius-sm: 8px;
-  --font-body: "Source Sans 3", "Segoe UI", sans-serif;
-  --font-display: "Fraunces", "Source Sans 3", serif;
-  --focus-ring: rgba(246, 176, 66, 0.4);
+  --font-body: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
+  --font-display: var(--font-body);
+  --focus-ring: rgba(15, 122, 108, 0.65);
 }
 
 *,
@@ -45,7 +45,7 @@
 body {
   font-family: var(--font-body);
   color: var(--ink-color);
-  background: linear-gradient(135deg, #fdf7ef 0%, #e2f3ee 100%);
+  background: var(--surface-muted);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -61,16 +61,8 @@ body {
   isolation: isolate;
 }
 
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  background:
-    radial-gradient(circle at 12% 18%, rgba(246, 176, 66, 0.22), transparent 45%),
-    radial-gradient(circle at 88% 12%, rgba(15, 122, 108, 0.22), transparent 42%),
-    radial-gradient(circle at 18% 82%, rgba(255, 255, 255, 0.8), transparent 45%);
-  pointer-events: none;
-  z-index: -1;
+button, input, select {
+  accent-color: var(--primary-color);
 }
 
 button,
@@ -117,8 +109,9 @@ h4 {
 }
 
 #currentMonth {
-  font-size: 1.1rem;
-  font-weight: 600;
+  font-size: 1.45rem;
+  letter-spacing: -0.035em;
+  font-weight: 700;
 }
 
 .calendar {
@@ -130,7 +123,7 @@ h4 {
   width: 100%;
   max-width: 1040px;
   margin: auto;
-  animation: panelIn 0.45s ease both;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Groups the toolbar, month nav, and summary. On desktop it's a plain
@@ -154,39 +147,62 @@ body.app-locked .fab-today {
 }
 
 .header {
-  background: linear-gradient(120deg, #0f7a6c 0%, #13907a 55%, #f6b042 100%);
-  color: #fff;
-  text-align: center;
-  padding: 15px 20px;
-  font-size: 20px;
-  font-weight: 600;
-  font-family: var(--font-display);
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  box-shadow: 0 6px 18px rgba(12, 40, 34, 0.25);
+  gap: 16px;
+  padding: 12px 16px 4px;
 }
 
-.nav-btn {
-  background: rgba(255, 255, 255, 0.18);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  color: #fff;
-  font-size: 22px;
-  cursor: pointer;
-  padding: 6px 12px;
-  border-radius: 999px;
-  transition: background-color 0.2s, transform 0.2s, box-shadow 0.2s;
-  box-shadow: 0 6px 12px rgba(15, 40, 35, 0.2);
+.nav-btn, .notes-link, .view-picker button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  min-width: 40px;
+  background: transparent;
+  color: var(--primary-color);
+  font-size: 14px;
+  font-weight: 600;
 }
 
-.nav-btn:hover,
-.nav-btn:focus {
-  background-color: rgba(255, 255, 255, 0.3);
-  outline: none;
-  transform: translateY(-1px) scale(1.03);
+.nav-btn svg, .notes-link svg, .view-picker svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nav-btn:hover, .notes-link:hover {
+  background: var(--surface-muted);
+}
+
+.app-name {
+  font-size: 19px;
+  letter-spacing: -0.04em;
+  margin-right: auto;
+}
+
+.view-picker {
+  display: flex;
+  border-radius: 11px;
+  padding: 3px;
+  background: var(--surface-muted);
+}
+
+.view-picker button {
+  color: var(--muted-color);
+  padding: 0 12px;
+}
+
+.view-picker button[aria-pressed="true"] {
+  color: var(--primary-strong);
+  background: white;
+  box-shadow: 0 1px 4px #17263726;
 }
 
 .days {
@@ -216,16 +232,21 @@ body.app-locked .fab-today {
 .calendar-empty-state {
   margin: 14px 14px 0;
   padding: 12px 16px;
-  background-color: rgba(246, 176, 66, 0.14);
-  border: 1px solid rgba(246, 176, 66, 0.45);
+  background: #eaf6f3;
+  border: 1px solid #cde9e2;
   border-radius: var(--radius-md);
   font-size: 14px;
   line-height: 1.45;
   color: var(--ink-color);
 }
 
+.calendar-empty-state strong {
+  display: block;
+  color: var(--primary-strong);
+}
+
 .day {
-  aspect-ratio: 1;
+  min-height: 108px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -238,43 +259,10 @@ body.app-locked .fab-today {
   padding: 6px 5px;
   position: relative;
   background-color: #ffffff;
-  box-shadow: var(--shadow-soft);
-  animation: dayIn 0.35s ease both;
 }
 
-.days .day:nth-child(7n + 1) {
-  animation-delay: 20ms;
-}
-
-.days .day:nth-child(7n + 2) {
-  animation-delay: 40ms;
-}
-
-.days .day:nth-child(7n + 3) {
-  animation-delay: 60ms;
-}
-
-.days .day:nth-child(7n + 4) {
-  animation-delay: 80ms;
-}
-
-.days .day:nth-child(7n + 5) {
-  animation-delay: 100ms;
-}
-
-.days .day:nth-child(7n + 6) {
-  animation-delay: 120ms;
-}
-
-.days .day:nth-child(7n + 7) {
-  animation-delay: 140ms;
-}
-
-.day:hover,
-.day:focus {
-  background-color: #fffdf8;
-  box-shadow: 0 12px 26px rgba(16, 28, 24, 0.18);
-  transform: translateY(-1px);
+.day:hover, .agenda-row:hover {
+  box-shadow: inset 0 0 0 1px var(--primary-color);
 }
 
 /* Keyboard focus ring for the clickable day cells / agenda rows (divs, so the
@@ -285,43 +273,21 @@ body.app-locked .fab-today {
   outline-offset: 2px;
 }
 
-.current {
-  background: linear-gradient(135deg, #f6b042 0%, #f9d18a 100%);
-  color: #3b2b12;
+.current .day-number, .current .agenda-daynum {
+  display: grid;
+  place-items: center;
+  min-width: 1.65em;
+  min-height: 1.65em;
+  background: var(--primary-color);
+  color: white;
+  border-radius: 50%;
   font-weight: 700;
-  border-color: rgba(246, 176, 66, 0.7);
 }
 
 .other-month {
   color: rgba(31, 43, 42, 0.35);
   background-color: rgba(255, 255, 255, 0.7);
   box-shadow: none;
-}
-
-.minimum-end {
-  border: 2px solid var(--primary-color);
-  box-shadow: 0 0 0 2px rgba(15, 122, 108, 0.15);
-}
-
-.lowest-balance {
-  border: 2px solid #8b5cf6;
-  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.15);
-}
-
-/* Days containing an allocated expense */
-.allocated-day {
-  background-color: rgba(167, 139, 250, 0.22);
-}
-
-/* All days with negative or zero balance */
-.negative-balance {
-  background-color: rgba(180, 50, 30, 0.15);
-}
-
-/* First cash flow crisis day (first ≤0) */
-.first-crisis {
-  border: 2px solid var(--error-color-contrast);
-  box-shadow: 0 0 0 2px rgba(180, 50, 30, 0.3);
 }
 
 /* Red styling for negative minimum value in summary */
@@ -408,9 +374,7 @@ body.app-locked .fab-today {
 .agenda-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  background-color: var(--surface-muted);
+  padding: 8px 16px;
 }
 
 /* CalendarUI switches between the grid and the agenda with the `hidden`
@@ -424,43 +388,87 @@ body.app-locked .fab-today {
 
 .agenda-row {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-  background-color: #ffffff;
-  box-shadow: var(--shadow-soft);
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border-color);
   cursor: pointer;
   position: relative;
-  transition: background-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+
+.agenda-row::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid #98a5b2;
+  border-right: 1.5px solid #98a5b2;
+  transform: rotate(45deg);
 }
 
 /* Days with no activity and no anchor are just balance carry-forward — dim
    them and shrink the padding so days that change the plan stand out. */
 .agenda-row.is-empty {
-  padding: 5px 12px;
-  box-shadow: none;
-  background-color: transparent;
-  border-color: transparent;
-  opacity: 0.72;
+  padding-block: 9px;
 }
 
-.agenda-row.is-empty:hover,
-.agenda-row.is-empty:focus {
-  opacity: 1;
+.agenda-row.is-empty .agenda-date-col {
+  flex-direction: row;
+  gap: 8px;
+  min-width: 64px;
+  justify-content: space-between;
 }
 
-.agenda-row.is-empty .agenda-daynum {
+.agenda-row.is-empty .agenda-daynum,
+.agenda-row.is-empty .balance:not(.free-funds, .cushioned) {
+  color: var(--muted-color);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.agenda-row:hover,
-.agenda-row:focus {
-  background-color: #fffdf8;
-  box-shadow: 0 12px 26px rgba(16, 28, 24, 0.18);
-  transform: translateY(-1px);
+.agenda-row.current, .day.current {
+  background-color: #eaf7f4;
+}
+
+.agenda-row.minimum-end, .agenda-row.lowest-balance, .agenda-row.first-crisis {
+  border-left: 3px solid var(--primary-color);
+}
+
+.agenda-row.lowest-balance {
+  border-left-color: #8b5cf6;
+}
+
+.agenda-row.first-crisis {
+  border-left-color: var(--error-color-contrast);
+}
+
+.day.minimum-end {
+  border: 2px solid var(--primary-color);
+  box-shadow: 0 0 0 2px rgba(15, 122, 108, 0.15);
+}
+
+.day.lowest-balance {
+  /* A flat balance can mark many adjacent dates. Keep the signal on one edge. */
+  border-bottom: 3px solid #9575db;
+}
+
+/* Days containing an allocated expense */
+:is(.day, .agenda-row).allocated-day {
+  background-color: rgba(167, 139, 250, 0.22);
+}
+
+/* All days with negative or zero balance */
+:is(.day, .agenda-row).negative-balance {
+  background-color: rgba(180, 50, 30, 0.07);
+}
+
+/* First cash flow crisis day (first ≤0) */
+.day.first-crisis {
+  border: 2px solid var(--error-color-contrast);
+  box-shadow: 0 0 0 2px rgba(180, 50, 30, 0.3);
+}
+
+.agenda-meta:not(:has(*)) {
+  display: none;
 }
 
 .agenda-date-col {
@@ -734,26 +742,37 @@ body.app-locked .fab-today {
 }
 
 #monthSummary {
-  background-color: var(--surface-muted);
-  padding: 12px 14px;
-  border-top: 1px solid var(--border-color);
-  text-align: center;
-  font-weight: 700;
-  color: var(--ink-color);
+  display: flex;
+  align-items: center;
+  padding: 10px 16px 16px;
+  border-bottom: 1px solid var(--border-color);
 }
 
 .summary-segment {
-  display: inline-block;
-  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  color: var(--muted-color);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.summary-segment + .summary-segment {
+  border-left: 1px solid var(--border-color);
+}
+
+.summary-segment strong {
+  display: block;
+  margin-top: 3px;
+  font-size: clamp(0.8rem, 3.5vw, 1.25rem);
+  letter-spacing: -0.025em;
+  font-weight: 650;
 }
 
 .notes-link {
-  cursor: pointer;
-  transition: color 0.2s;
-}
-
-.notes-link:hover {
-  color: var(--primary-color);
+  padding: 0 12px;
+  background: #eaf7f4;
 }
 
 .notes-modal-content {
@@ -816,9 +835,7 @@ body.app-locked .fab-today {
 }
 
 /* Free-funds mode: the designated bucket's remaining amount stands in for the
-   current day's balance — allocation purple (a reserve held), not ink black.
-   A deeper shade than the other allocation figures: this one only ever sits
-   on today's amber .current gradient, where #7c5cd6 was about 2.6–3.3:1. */
+   current day's balance — allocation purple (a reserve held), not ink black. */
 .balance.free-funds {
   color: #4a2fb0;
 }
@@ -1021,6 +1038,10 @@ body.app-locked .fab-today {
   top: calc(100% + 6px);
   left: 0;
   min-width: 220px;
+  max-height: calc(100vh - 96px);
+  max-height: calc(100dvh - 96px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background-color: var(--surface-color);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
@@ -1049,6 +1070,7 @@ body.app-locked .fab-today {
 }
 
 #calendarOptions.app-menu .calendar-option {
+  flex-shrink: 0;
   display: block;
   width: 100%;
   min-width: 0;
@@ -1085,6 +1107,8 @@ body.app-locked .fab-today {
 }
 
 .app-search {
+  min-width: 0;
+  max-width: 360px;
   flex: 1 1 auto;
   display: flex;
   align-items: center;
@@ -1092,7 +1116,7 @@ body.app-locked .fab-today {
   position: relative;
   background-color: var(--surface-muted);
   border: 1px solid var(--border-color);
-  border-radius: 999px;
+  border-radius: 10px;
   padding: 0 12px 0 36px;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -1104,6 +1128,7 @@ body.app-locked .fab-today {
 }
 
 .app-search-icon {
+  display: flex;
   position: absolute;
   left: 12px;
   top: 50%;
@@ -1155,7 +1180,7 @@ body.app-locked .fab-today {
   height: 100dvh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  background: linear-gradient(135deg, #fdf7ef 0%, #e2f3ee 100%);
+  background: var(--surface-muted);
   /* Above the mobile FABs (800), below the modals (1000+). A full-screen view
      is opaque and owns the screen, so the floating add / jump-to-today buttons
      must not sit on top of it; dialogs opened FROM the panel (the delete
@@ -1239,7 +1264,7 @@ body.app-locked .fab-today {
   flex: 2 1 240px;
   border: none;
   color: #fff;
-  background: linear-gradient(135deg, #0f7a6c, #0b5e53);
+  background: var(--primary-color);
 }
 
 .snowball-hero-label {
@@ -1435,9 +1460,7 @@ body.app-locked .fab-today {
   z-index: 9998;
 }
 
-body.app-locked .calendar-container,
-body.app-locked .app-toolbar,
-body.app-locked #calendarOptions {
+body.app-locked .calendar {
   filter: blur(10px);
   pointer-events: none;
 }
@@ -1763,7 +1786,7 @@ body.app-locked #calendarOptions {
 
 .close:hover,
 .close:focus {
-  color: #1f2b2a;
+  color: #192738;
   text-decoration: none;
   cursor: pointer;
   background-color: rgba(15, 122, 108, 0.12);
@@ -2093,8 +2116,27 @@ body.app-locked #calendarOptions {
     padding: 10px;
   }
 
+  .app-name, .view-picker span, .notes-link svg {
+    display: none;
+  }
+
+  .view-picker button {
+    padding: 0;
+  }
+
+  .app-search {
+    max-width: none;
+  }
+
+  .app-search-input {
+    width: 100%;
+  }
+
+  .notes-link {
+    padding: 0 6px;
+  }
+
   .agenda-list {
-    gap: 6px;
     padding: 10px;
   }
 
@@ -2385,30 +2427,6 @@ body.app-locked #calendarOptions {
   animation: slideIn 0.3s ease-out;
 }
 
-@keyframes panelIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes dayIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.98);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes modalIn {
   from {
     opacity: 0;
@@ -2582,14 +2600,14 @@ body.app-locked #calendarOptions {
 }
 
 .primary-button {
-  background: linear-gradient(135deg, #0f7a6c 0%, #16a08b 100%);
+  background: var(--primary-color);
   color: white;
   box-shadow: 0 12px 20px rgba(15, 122, 108, 0.2);
   transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
 }
 
 .primary-button:hover:not(:disabled) {
-  background: linear-gradient(135deg, #0b5d53 0%, #0f7a6c 100%);
+  background: var(--primary-strong);
   transform: translateY(-1px);
   box-shadow: 0 16px 26px rgba(15, 122, 108, 0.26);
 }
@@ -2752,6 +2770,7 @@ body.app-locked #calendarOptions {
   }
 
   .calendar {
+    border: none;
     max-width: 100%;
     margin: 0;
     border-radius: 0;
@@ -2770,7 +2789,7 @@ body.app-locked #calendarOptions {
     top: env(safe-area-inset-top, 0px);
     z-index: 30;
     background-color: var(--surface-color);
-    box-shadow: 0 6px 18px rgba(12, 40, 34, 0.18);
+    box-shadow: var(--shadow-soft);
   }
 
   /* Room for the last row to scroll clear of the floating buttons below. The
@@ -2794,7 +2813,7 @@ body.app-locked #calendarOptions {
     height: 58px;
     padding: 0;
     border-radius: 50%;
-    background: linear-gradient(135deg, #13907a 0%, #0f7a6c 60%, #f6b042 140%);
+    background: var(--primary-color);
     color: #fff;
     font-size: 34px;
     line-height: 1;
@@ -2832,7 +2851,7 @@ body.app-locked #calendarOptions {
     height: 58px;
     padding: 0;
     border-radius: 50%;
-    background: linear-gradient(135deg, #13907a 0%, #0f7a6c 60%, #f6b042 140%);
+    background: var(--primary-color);
     color: #fff;
     font-size: 30px;
     line-height: 1;
@@ -2857,8 +2876,15 @@ body.app-locked #calendarOptions {
     outline-offset: 2px;
   }
 
+  .days {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+
   .day {
-    padding: 2px;
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+    padding: 2px 0;
     min-height: 60px;
   }
 
@@ -2867,7 +2893,11 @@ body.app-locked #calendarOptions {
   }
 
   .header {
-    padding: 8px 5px;
+    padding: 4px 5px;
+  }
+
+  .header .nav-btn {
+    margin: 0;
   }
 
   #monthSummary {
@@ -3020,7 +3050,7 @@ body.app-locked #calendarOptions {
 
 @media (max-width: 767px) {
   .calendar {
-    touch-action: pan-y;
+    touch-action: pan-y pinch-zoom;
   }
 }
 

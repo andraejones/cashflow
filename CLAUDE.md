@@ -674,8 +674,8 @@ the Apple meta tags in `index.html` give it a home-screen identity, and
 `index.html`). Network-first means deploys are picked up immediately while
 online and the cache only serves when offline — there is no cache version to
 bump per deploy. `sw.js` precaches every script in `CORE_ASSETS`; keep that
-list in sync with the `index.html` script tags. Only same-origin assets and
-Google Fonts are intercepted — GitHub API sync traffic is never cached. Note:
+list in sync with the `index.html` script tags. Only same-origin assets
+are intercepted — GitHub API sync traffic is never cached. Note:
 on iOS a standalone home-screen app has its own localStorage container,
 separate from Safari's; data moves between them via Gist sync, not
 automatically.

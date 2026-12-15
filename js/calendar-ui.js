@@ -58,6 +58,11 @@ class CalendarUI {
 
 
   initEventListeners() {
+    for (const mode of ["agenda", "grid"]) {
+      document.getElementById(mode + "View")?.addEventListener("click", () => {
+        if (this.viewMode !== mode) this.toggleViewMode();
+      });
+    }
     document.getElementById("prevMonth").addEventListener("click", () => {
       this.changeMonth(-1);
     });
@@ -284,6 +289,8 @@ class CalendarUI {
       return;
     }
     const isAgendaView = this.viewMode === "agenda";
+    document.getElementById("agendaView")?.setAttribute("aria-pressed", String(isAgendaView));
+    document.getElementById("gridView")?.setAttribute("aria-pressed", String(!isAgendaView));
     calendarDays.innerHTML = "";
     calendarAgenda.innerHTML = "";
     calendarDays.hidden = isAgendaView;
@@ -291,26 +298,22 @@ class CalendarUI {
     // First-run hint: with no data at all, the month is a wall of 0.00 rows
     // that gives a new user no clue where to start. One banner, gone after
     // the first transaction (or a cloud/device load) exists. Lives as a
-    // sibling above the view containers (not inside .days, whose
-    // :nth-child column styling counts children).
+    // sibling above the view containers, outside the seven-column grid.
     const staleEmptyState = document.querySelector(".calendar-empty-state");
     if (staleEmptyState) staleEmptyState.remove();
-    if (
-      Object.keys(this.store.getTransactions()).length === 0 &&
-      this.store.getRecurringTransactions().length === 0
-    ) {
+    const isNewCalendar = Object.keys(this.store.getTransactions()).length === 0 &&
+      this.store.getRecurringTransactions().length === 0;
+    if (isNewCalendar) {
       const emptyState = document.createElement("div");
       emptyState.className = "calendar-empty-state";
       emptyState.innerHTML =
-        "<strong>Welcome!</strong> Tap any day to add income, expenses, or a starting balance — or open the ☰ menu to load your data from cloud or device.";
+        "<strong>Set your starting balance</strong> Choose a day to add a balance or transaction. To restore existing data, open the menu.";
       calendarDays.parentNode.insertBefore(
         emptyState,
         isAgendaView ? calendarAgenda : calendarDays
       );
     }
     if (!isAgendaView) {
-      // Weekday header row. Exactly 7 cells, so the .day:nth-child(7n+k)
-      // animation-delay column mapping below them is unchanged.
       Utils.WEEKDAY_LABELS.forEach((label) => {
         const headerCell = document.createElement("div");
         headerCell.classList.add("day-label");
@@ -453,14 +456,14 @@ class CalendarUI {
       onDay: (r) => {
       const i = r.day;
       const isCurrentDay = year === today.getFullYear() && month === today.getMonth() && i === today.getDate();
-      const isMinimumEnd =
+      const isMinimumEnd = !isNewCalendar &&
         year === minimumEndYear &&
         month === minimumEndMonth &&
         i === minimumEndDay;
       const currentDateString = r.dateString;
-      const isLowestBalance = lowestBalanceDates.includes(currentDateString);
-      const isFirstCrisis = currentDateString === firstCrisisDate;
-      const isNegativeBalance = negativeBalanceDates.includes(currentDateString);
+      const isLowestBalance = !isNewCalendar && lowestBalanceDates.includes(currentDateString);
+      const isFirstCrisis = !isNewCalendar && currentDateString === firstCrisisDate;
+      const isNegativeBalance = !isNewCalendar && negativeBalanceDates.includes(currentDateString);
       const isPayoffDay = payoffDates ? payoffDates.has(currentDateString) : false;
       const dateString = currentDateString;
       const dailyTotals = r.dailyTotals;
@@ -522,7 +525,7 @@ class CalendarUI {
         if (isFirstCrisis) day.classList.add("first-crisis");
         if (isNegativeBalance) day.classList.add("negative-balance");
         if (hasAllocated) day.classList.add("allocated-day");
-        day.innerHTML = `${i}<div class="day-content">
+        day.innerHTML = `<span class="day-number">${i}</span><div class="day-content">
         ${dailyTotals.income > 0
           ? `<div class="income">+${Utils.formatAmount(dailyTotals.income)}</div>`
           : ""
@@ -561,7 +564,7 @@ class CalendarUI {
       for (let i = 1; i <= remainingDays; i++) {
         const day = document.createElement("div");
         day.classList.add("day", "other-month");
-        day.innerHTML = `${i}<div class="day-content"></div>`;
+        day.innerHTML = `<span class="day-number">${i}</span><div class="day-content"></div>`;
         calendarDays.appendChild(day);
       }
     }
@@ -582,7 +585,9 @@ class CalendarUI {
     const isWithin30Days = viewedMonthStart <= thirtyDaysFromNow;
     const showMinimum = !isPastMonth && isWithin30Days;
 
-    let summaryHtml = `<span class="summary-segment">Monthly Summary:</span> <span class="summary-segment">Income: $${Utils.formatAmount(summary.income)}</span> <span class="summary-segment">| Expenses: $${Utils.formatAmount(summary.expense)}</span>`;
+    let summaryHtml = `<span class="sr-only">Monthly Summary</span>
+      <span class="summary-segment">Income <strong class="income">$${Utils.formatAmount(summary.income)}</strong></span>
+      <span class="summary-segment">Expenses <strong class="expense">$${Utils.formatAmount(summary.expense)}</strong></span>`;
 
     if (showMinimum) {
       let minimum = this.calculationService.calculateMinimum();
@@ -593,15 +598,17 @@ class CalendarUI {
         minimum = this.calculationService.roundToCents(minimum + freeFundsCushion);
         minimumTitle = ` title="Includes $${Utils.formatAmount(freeFundsCushion)} held back from free funds"`;
       }
-      const minimumClass = minimum <= 0 ? 'minimum-negative' : '';
-      summaryHtml += ` <span class="summary-segment">| Minimum: <span class="${minimumClass}"${minimumTitle}>$${Utils.formatAmount(minimum)}</span></span>`;
+      const minimumClass = !isNewCalendar && minimum <= 0 ? 'minimum-negative' : '';
+      summaryHtml += ` <span class="summary-segment">Minimum <strong class="${minimumClass}"${minimumTitle}>$${Utils.formatAmount(minimum)}</strong></span>`;
     }
 
     // Add Notes link with star indicator if notes exist
     const monthKey = `${year}-${String(month + 1).padStart(2, "0")}`;
     const hasNotes = this.store.hasMonthlyNotes(monthKey);
     const notesIndicator = hasNotes ? ' ★' : '';
-    summaryHtml += ` <span class="summary-segment">| <span class="notes-link" onclick="app.calendarUI.showNotesModal()">Notes${notesIndicator}</span></span>`;
+    summaryHtml += ` <button type="button" class="notes-link" onclick="app.calendarUI.showNotesModal()">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5M8 9h8M8 13h3"/></svg>
+      Notes${notesIndicator}</button>`;
 
     document.getElementById("monthSummary").innerHTML = summaryHtml;
     const pinLabel = window.pinProtection && pinProtection.isPinSet() ? "Change PIN" : "Set PIN";
