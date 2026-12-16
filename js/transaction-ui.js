@@ -1,10 +1,9 @@
 class TransactionUI {
 
-  constructor(store, recurringManager, onUpdate, cloudSync = null, calculationService = null) {
+  constructor(store, recurringManager, onUpdate, calculationService = null) {
     this.store = store;
     this.recurringManager = recurringManager;
     this.onUpdate = onUpdate;
-    this.cloudSync = cloudSync;
     this.calculationService = calculationService;
     this.debtSnowballUI = null; // Set via setDebtSnowballUI after construction
 
@@ -267,9 +266,6 @@ class TransactionUI {
 
   _notifyChange() {
     this.onUpdate();
-    if (this.cloudSync) {
-      this.cloudSync.scheduleCloudSave();
-    }
   }
 
 

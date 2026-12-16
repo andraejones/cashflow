@@ -185,7 +185,8 @@ const descriptionsOf = (page) =>
     deviceA = await openDevice(browser, port, "A");
     deviceB = await openDevice(browser, port, "B");
 
-    // ---- A creates data and pushes --------------------------------------
+    // Let the real local debounce and automatic upload run unaided.
+    const started = Date.now();
     await deviceA.page.evaluate(() => {
       const today = Utils.formatDateString(new Date());
       window.app.store.addTransaction(today, {
@@ -199,12 +200,19 @@ const descriptionsOf = (page) =>
         balanceAsOf: Utils.formatDateString(yesterday) });
       window.app.store.addDebt({ name: "A-Legacy", balance: 300, minPayment: 0,
         interestFrom: "2026-01-01" });
-      window.app.store.flushPendingSave();
     });
-    await deviceA.page.evaluate(() => window.app.cloudSync.saveToCloud(true));
-    await sleep(1000);
-    check("A's push reaches the remote copy",
-      !!gistState.content && gistState.content.includes("A-Income"));
+    while (!gistState.patches && Date.now() - started < 3000) await sleep(25);
+    const elapsed = Date.now() - started;
+    check("A's edit burst auto-syncs within 3 seconds",
+      elapsed < 3000 && gistState.content?.includes("A-Income"), elapsed + " ms");
+    await sleep(600);
+    check("the burst makes one PATCH", gistState.patches === 1);
+
+    check("a heartbeat sees A's changes without marking them imported",
+      await deviceB.page.evaluate(async () => {
+        const sync = window.app.cloudSync;
+        return await sync.checkForRemoteChanges() && !sync._lastKnownETag;
+      }));
 
     // ---- B pulls ---------------------------------------------------------
     await deviceB.page.evaluate(() => window.app.cloudSync.loadFromCloud(true));
@@ -241,6 +249,9 @@ const descriptionsOf = (page) =>
     await sleep(1200);
     check("B's push keeps A's data",
       gistState.content.includes("B-Expense") && gistState.content.includes("A-Income"));
+
+    check("A can detect B's update immediately after syncing",
+      await deviceA.page.evaluate(() => window.app.cloudSync.checkForRemoteChanges()));
 
     // ---- A edits independently, then pushes: must merge, not clobber -----
     await deviceA.page.evaluate(() => {
@@ -344,6 +355,46 @@ const descriptionsOf = (page) =>
       gistState.patches > patchesBeforeRace &&
       gistState.content.includes("B-Before-Race"),
       `etag ${etagBeforeRace} -> ${gistState.etag}`);
+
+    check("an edit already included in the snapshot needs no second PATCH",
+      gistState.patches === patchesBeforeRace + 1);
+
+    // Hold the first PATCH response while a second local batch is saved.
+    const before = gistState.patches;
+    await deviceA.page.evaluate(async () => {
+      const { store, cloudSync } = window.app;
+      const original = window.fetch;
+      window.fetch = async (url, options) => {
+        const response = await original(url, options);
+        if (options?.method === "PATCH") {
+          window.fetch = original;
+          for (const description of ["Late-One", "Late-Two"]) {
+            store.addTransaction(Utils.formatDateString(new Date()), {
+              amount: 2, type: "expense", description, settled: true,
+            });
+            store.flushPendingSave();
+          }
+        }
+        return response;
+      };
+      await cloudSync.saveToCloud(true);
+    });
+    await deviceA.page.waitForFunction(() => {
+      const sync = window.app.cloudSync;
+      return !sync._isSyncing && !sync.hasPendingCloudSave();
+    }, { timeout: 4000 });
+    check("edits after the snapshot reach the Gist in one follow-up PATCH",
+      gistState.patches === before + 2 && gistState.content.includes("Late-One") &&
+      gistState.content.includes("Late-Two"));
+
+    // A later GET must not acknowledge a concurrent revision unseen locally.
+    const detectsConcurrentWrite = await deviceA.page.evaluate(async () => {
+      const sync = window.app.cloudSync;
+      await sync._refreshStoredETag("tok", "gid", "earlier content", '"earlier"');
+      return sync.checkForRemoteChanges();
+    });
+    check("ETag refresh leaves another device's newer revision detectable",
+      detectsConcurrentWrite);
 
     const errors = [...deviceA.errors, ...deviceB.errors];
     check("no page errors on either device", errors.length === 0,

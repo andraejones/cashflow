@@ -2818,7 +2818,7 @@ console.log("TEST 36: Add Form Rejects Unexpandable Custom Interval / NaN Variab
     const s = new TransactionStore();
     s.resetData();
     const rm = new RecurringTransactionManager(s);
-    const tui = new TransactionUI(s, rm, () => {}, null, null);
+    const tui = new TransactionUI(s, rm, () => {}, null);
 
     const setForm = (fields) => {
       Object.entries(fields).forEach(([id, props]) => {
@@ -4880,7 +4880,7 @@ console.log("TEST 66: Corrupt Stored / Remote Shapes Degrade Instead Of Bricking
 // the remote copy, and then import the result — replacing the live transactions
 // map. Anything the user entered during the round trip was destroyed in memory
 // AND on disk, silently, with no error and nothing in the UI. Auto-sync pushes
-// 10s after every change, so the window is open constantly.
+// after local saves, so the window is open constantly.
 async function runPushRaceTest() {
   console.log("TEST 67: An Edit Made During A Push Survives The Merge");
 
@@ -4912,7 +4912,6 @@ async function runPushRaceTest() {
   Utils.hideLoading = () => {};
   global.document = {
     addEventListener: () => {}, querySelector: () => null, getElementById: () => null,
-    // The concurrent edit legitimately queues a follow-up push, and
     // scheduleCloudSave builds the ⌛ indicator element.
     createElement: () => ({
       style: {}, setAttribute() {}, addEventListener() {},
@@ -4971,8 +4970,7 @@ async function runPushRaceTest() {
       throw new Error("remote-only data was dropped instead of merged");
     }
   } finally {
-    // The concurrent edit legitimately queued a follow-up push; drop its timer
-    // so it can't fire after this test has restored the DOM stubs.
+    // Drop any timer before restoring the DOM stubs.
     sync.cancelPendingCloudSave();
     global.fetch = prevFetch;
     global.document = prevDoc;
@@ -8377,7 +8375,7 @@ async function runAwaitBoundaryRaceTest() {
     if (operation === "load") {
       // loadFromCloud only merges when it believes local has moved on.
       sync._lastSyncTime = new Date(Date.now() - 60000);
-      // ...and a merge schedules a push-back 500ms later. That timer would fire
+      // ...and a merge schedules an automatic push-back. That timer would fire
       // long after this test restored the fetch/document stubs, so the process
       // would die on a stray saveToCloud with nothing left to talk to.
       sync.autoSyncEnabled = false;
@@ -14764,7 +14762,7 @@ console.log("TEST 161: The Day List Is Ordered For Reading, And Carried Holds We
     s.resetData();
     const rm = new RecurringTransactionManager(s);
     const cs = new CalculationService(s, rm);
-    const tui = new TransactionUI(s, rm, () => {}, null, cs);
+    const tui = new TransactionUI(s, rm, () => {}, cs);
     const day = "2026-11-12";
     s.addTransaction("2026-11-01", { amount: 1000, type: "balance", description: "Ending Balance" });
     // Carried forward: one still on hold (unsettled → Pending by default), one

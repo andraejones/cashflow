@@ -70,6 +70,8 @@ In addition, a day holding an allocation bucket gets a light-purple background h
 - Local-first: data is stored in browser `localStorage`.
 - If a PIN is set, stored data is encrypted with the current PIN. FaceID/TouchID can be used to unlock on supported devices.
 - Optional cloud sync stores the same payload in a private GitHub Gist.
+  - GitHub Pages serves the app. Edits go directly to the Gist without a Pages deployment. With auto-sync enabled, the store batches rapid edits for 500 ms and queues the upload immediately after saving locally. Edits made during an upload are included in the current snapshot or grouped into a follow-up upload.
+  - The app checks for remote changes on resume and once a minute while active. When the update indicator appears, choose **Load from Cloud** in the menu.
   - Requires a GitHub personal access token with `gist` scope and a Gist ID.
   - Token is encrypted and stored under `github_token_encrypted`; Gist ID under `gist_id`.
 

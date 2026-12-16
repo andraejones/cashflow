@@ -22,7 +22,6 @@ class CashflowApp {
       () => {
         this.updateUI();
       },
-      this.cloudSync,
       this.calculationService
     );
 
@@ -807,7 +806,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 });
 
 // --- Background / foreground sync lifecycle -------------------------------
-// Mobile browsers freeze or discard backgrounded tabs, so the 10s debounced
+// Mobile browsers freeze or discard backgrounded tabs, so a queued
 // cloud save can be lost if the device sleeps before it fires. These handlers
 // push the moment the page is backgrounded (the last reliable callback on
 // mobile) and re-sync on resume as a safety net for anything that didn't land.

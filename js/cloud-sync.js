@@ -15,7 +15,6 @@ class CloudSync {
     // Guards against overlapping heartbeat ticks when a check outlives the interval.
     this._heartbeatChecking = false;
     this._updateAvailable = false;
-    this._lastSaveTime = null;
     this._isSyncing = false;
     this._suppressAutoSyncSchedule = false;
     // True while a debounced cloud save is queued but has not yet run. Lets the
@@ -59,17 +58,18 @@ class CloudSync {
 
   _storeETag(etag) {
     this._lastKnownETag = etag;
-    if (etag) {
-      try {
-        localStorage.setItem('gist_etag', etag);
-      } catch (e) {
-        console.warn('Could not save ETag', e);
-      }
+    try {
+      if (etag) localStorage.setItem('gist_etag', etag);
+      else localStorage.removeItem('gist_etag');
+    } catch (e) {
+      console.warn('Could not save ETag', e);
     }
   }
 
-  _storeSyncTime() {
-    this._lastSyncTime = new Date();
+  _storeSyncTime(snapshotTime = null) {
+    // A change saved during PATCH or ETag refresh has yet to be uploaded.
+    // Checkpoint the snapshot so a reload can still detect that change.
+    this._lastSyncTime = snapshotTime ? new Date(snapshotTime) : new Date();
     try {
       localStorage.setItem('local_last_sync', this._lastSyncTime.toISOString());
     } catch (e) {
@@ -77,10 +77,19 @@ class CloudSync {
     }
   }
 
-  async _refreshStoredETag(token, gistId, fallbackETag = null) {
+  async _refreshStoredETag(token, gistId, uploadedContent, fallbackETag = null) {
     try {
-      const { etag } = await this._fetchGist(token, gistId, null);
-      this._storeETag(etag || fallbackETag);
+      const { response, etag } = await this._fetchGist(token, gistId, fallbackETag);
+      // A different device can write between PATCH and GET. Only adopt a
+      // different GET validator if the file still matches our upload.
+      if (response.ok && etag && etag !== fallbackETag) {
+        const file = (await response.json()).files?.["cashflow_data.json"];
+        if (file && !file.truncated && file.content === uploadedContent) {
+          this._storeETag(etag);
+          return;
+        }
+      }
+      this._storeETag(fallbackETag);
     } catch (error) {
       this._storeETag(fallbackETag);
     }
@@ -363,7 +372,7 @@ class CloudSync {
     autoSyncHelp.style.fontSize = "12px";
     autoSyncHelp.style.color = "#666";
     autoSyncHelp.style.marginLeft = "24px";
-    autoSyncHelp.textContent = "Automatically save changes to the cloud after 10 seconds of inactivity";
+    autoSyncHelp.textContent = "Automatically sync changes to the cloud as soon as they’re saved locally";
     autoSyncDiv.appendChild(autoSyncHelp);
 
     modalContent.appendChild(autoSyncDiv);
@@ -453,33 +462,33 @@ class CloudSync {
       return;
     }
 
-    clearTimeout(this.saveTimeout);
+    // The store already batches edits for 500 ms. Yield one task so a manual
+    // save or page-hide flush in this turn can take over without a second push.
+    if (this.saveTimeout !== null) return;
     this._pendingCloudSave = true;
     this.showPendingMessage();
-    // Mark save time early so heartbeat checks during the delay won't false-positive
-    this._lastSaveTime = Date.now();
-
-    this.saveTimeout = setTimeout(async () => {
-      const { token, gistId } = await this.getCloudCredentialsAsync();
-      if (!token || !gistId) {
-        // No credentials to push with: drop the pending flag so
-        // hasPendingCloudSave() doesn't report unpushed work forever on an
-        // un-credentialed device.
-        this._pendingCloudSave = false;
-        this.clearPendingMessage();
-        return;
+    const timer = setTimeout(async () => {
+      try {
+        const credentials = await this.getCloudCredentialsAsync();
+        // Decryption can outlive cancellation, a manual save or a new queue.
+        if (this.saveTimeout !== timer) return;
+        if (!this.autoSyncEnabled || !credentials.token || !credentials.gistId) {
+          this.cancelPendingCloudSave();
+          return;
+        }
+        this.saveTimeout = null;
+        await this.saveToCloud(true, false, credentials);
+      } catch (error) {
+        if (this.saveTimeout === timer) this.cancelPendingCloudSave();
+        console.error("Cloud save failed:", error);
       }
-      this.saveToCloud()
-        .catch(err => console.error("Cloud save failed:", err))
-        .finally(() => {
-          this.clearPendingMessage();
-        });
-    }, 10000);
+    }, 0);
+    this.saveTimeout = timer;
   }
-
 
   cancelPendingCloudSave() {
     clearTimeout(this.saveTimeout);
+    this.saveTimeout = null;
     this._pendingCloudSave = false;
     this.clearPendingMessage();
   }
@@ -525,6 +534,7 @@ class CloudSync {
 
   showPendingMessage() {
     const currentMonth = document.getElementById("currentMonth");
+    if (!currentMonth) return;
     let pendingSpan = document.getElementById("pendingMessage");
 
     if (!pendingSpan) {
@@ -550,9 +560,7 @@ class CloudSync {
           this.saveNowFromPending();
         }
       });
-      if (currentMonth) {
-        currentMonth.appendChild(pendingSpan);
-      }
+      currentMonth.appendChild(pendingSpan);
     }
 
     pendingSpan.textContent = "⌛";
@@ -562,8 +570,6 @@ class CloudSync {
   // Force an immediate cloud save when the user taps the pending hourglass,
   // cancelling the debounced timer so we don't fire a second redundant save.
   saveNowFromPending() {
-    clearTimeout(this.saveTimeout);
-    this.clearPendingMessage();
     this.saveToCloud().catch((err) =>
       console.error("Cloud save failed:", err)
     );
@@ -1342,16 +1348,11 @@ class CloudSync {
 
   // Lightweight check if remote Gist has changed (returns true/false/null)
   async checkForRemoteChanges() {
-    if (this._isSyncing) {
+    if (this._isSyncing || this._pendingCloudSave) {
       return false;
     }
-    // Skip heartbeat check if we just saved (grace period of 90 seconds)
-    // This avoids false positives from GitHub ETag inconsistencies between PATCH and GET
-    const SAVE_GRACE_PERIOD = 90000;
-    if (this._lastSaveTime && (Date.now() - this._lastSaveTime) <= SAVE_GRACE_PERIOD) {
-      return false; // Assume no changes since we just saved
-    }
-
+    // Resume checks must see another device's edits even just after a save.
+    // The conditional GET below filters unchanged revisions.
     const { token, gistId } = await this.getCloudCredentialsAsync();
     if (!token || !gistId) {
       return null; // Can't check - no credentials
@@ -1360,7 +1361,7 @@ class CloudSync {
     try {
       // If no ETag yet (first check before any sync), fetch without If-None-Match
       // This will return 200 OK if the gist exists, allowing us to detect remote data
-      const { response, etag, notModified } = await this._fetchGist(
+      const { response, notModified } = await this._fetchGist(
         token, gistId, this._lastKnownETag
       );
 
@@ -1368,11 +1369,8 @@ class CloudSync {
         return false; // 304 - unchanged (~200 bytes transferred)
       }
       if (response.ok) {
-        // If we had no ETag before, store it now for future checks
-        if (!this._lastKnownETag && etag) {
-          this._storeETag(etag);
-        }
-        // Changed (or first check with existing remote data)
+        // Only a successful import or push can establish a sync baseline.
+        // Caching an unseen revision here lets a later push skip its merge.
         return true;
       }
       if (response.status === 404) {
@@ -1436,22 +1434,22 @@ class CloudSync {
     const syncIndicator = document.querySelector('.cloud-sync-indicator');
     if (syncIndicator) {
       syncIndicator.className = 'cloud-sync-indicator update-available';
-      syncIndicator.title = 'Remote changes available - click Cloud Sync to update';
+      syncIndicator.title = 'Remote changes available — choose Load from Cloud in the menu';
     }
 
-    Utils.showNotification('Remote changes detected. Use Cloud Sync to update.', 'info');
+    Utils.showNotification('Remote changes detected. Choose Load from Cloud in the menu.', 'info');
   }
 
   _clearUpdateAvailable() {
     this._updateAvailable = false;
     const syncIndicator = document.querySelector('.cloud-sync-indicator');
-    if (syncIndicator && syncIndicator.classList.contains('update-available')) {
+    if (syncIndicator) {
       syncIndicator.className = 'cloud-sync-indicator synced';
       syncIndicator.title = '';
     }
   }
 
-  async saveToCloud(quiet = false, replaceRemote = false) {
+  async saveToCloud(quiet = false, replaceRemote = false, credentials = null) {
     // Latch before the in-progress check so an authoritative push that lands
     // mid-sync survives into the queued follow-up save.
     if (replaceRemote) this._replaceRemoteOnce = true;
@@ -1467,7 +1465,7 @@ class CloudSync {
     }
     this._isSyncing = true;
     // We are committing to a save now, so any queued debounce is subsumed.
-    this._pendingCloudSave = false;
+    this.cancelPendingCloudSave();
     // Consume the one-shot replace latch on this attempt. If the attempt fails
     // (cancelled credentials prompt, network error), the next ordinary save
     // falls back to the safe merge path rather than replaying a stale replace.
@@ -1483,7 +1481,7 @@ class CloudSync {
     showLoading("Saving to cloud...");
 
     try {
-      let { token, gistId } = await this.getCloudCredentialsAsync();
+      let { token, gistId } = credentials || await this.getCloudCredentialsAsync();
 
       if (!token || !gistId) {
         try {
@@ -1503,10 +1501,8 @@ class CloudSync {
             gistId = await this.createNewGist(token, data);
             Utils.showNotification(`New Gist created with ID: ${gistId}`);
             await this.setCloudCredentialsAsync(token, gistId);
-            await this._refreshStoredETag(token, gistId);
-            this._storeSyncTime();
-            // Record save time for grace period (avoids false "remote changes" detection)
-            this._lastSaveTime = Date.now();
+            await this._refreshStoredETag(token, gistId, JSON.stringify(data));
+            this._storeSyncTime(data.lastUpdated);
 
             if (syncIndicator)
               syncIndicator.className = "cloud-sync-indicator synced";
@@ -1541,7 +1537,9 @@ class CloudSync {
         } finally {
           this._suppressAutoSyncSchedule = false;
         }
-        clearTimeout(this.saveTimeout); // cancel any queued auto-sync — saving now
+        // Edits during the GET are already in this snapshot. A queued
+        // authoritative restore still needs its own replace request.
+        if (!this._replaceRemoteOnce) this._pendingSaveAfterSync = false;
         return this.store.exportData();
       };
 
@@ -1671,6 +1669,7 @@ class CloudSync {
       // round-trip. It cannot be fully closed without a backend that supports
       // conditional writes.
       showLoading("Saving to cloud...");
+      const uploadedContent = JSON.stringify(dataToSave);
       const response = await fetch(`https://api.github.com/gists/${gistId}`, {
         method: "PATCH",
         headers: {
@@ -1681,7 +1680,7 @@ class CloudSync {
           description: "Cashflow App Data",
           files: {
             "cashflow_data.json": {
-              content: JSON.stringify(dataToSave),
+              content: uploadedContent,
             },
           },
         }),
@@ -1703,9 +1702,8 @@ class CloudSync {
             const newGistId = await this.createNewGist(token, dataToSave);
             Utils.showNotification(`New Gist created with ID: ${newGistId}`);
             await this.setCloudCredentialsAsync(token, newGistId);
-            await this._refreshStoredETag(token, newGistId);
-            this._storeSyncTime();
-            this._lastSaveTime = Date.now();
+            await this._refreshStoredETag(token, newGistId, uploadedContent);
+            this._storeSyncTime(dataToSave.lastUpdated);
             if (syncIndicator)
               syncIndicator.className = "cloud-sync-indicator synced";
             return;
@@ -1733,13 +1731,10 @@ class CloudSync {
       const newETag = response.headers.get("ETag");
       // Refresh ETag via GET so it matches future heartbeat GET checks
       // (GitHub may return different ETags for PATCH vs GET responses)
-      await this._refreshStoredETag(token, gistId, newETag);
-      this._storeSyncTime();
-      // Record save time for grace period (avoids false "remote changes" detection)
-      this._lastSaveTime = Date.now();
+      await this._refreshStoredETag(token, gistId, uploadedContent, newETag);
+      this._storeSyncTime(dataToSave.lastUpdated);
 
-      if (syncIndicator)
-        syncIndicator.className = "cloud-sync-indicator synced";
+      this._clearUpdateAvailable();
       if (!quiet) Utils.showNotification("Data saved to cloud successfully!");
     } catch (error) {
       console.error("Error saving to cloud:", error);
@@ -1891,27 +1886,13 @@ class CloudSync {
         }
 
         this._storeETag(etag);
-        if (!needsResync || !this.autoSyncEnabled) {
+        if (needsResync && this.autoSyncEnabled) {
+          // Reuse the same queue as edits made while the load was running.
+          this._pendingSaveAfterSync = true;
+        } else {
           this._storeSyncTime();
         }
-        // Record sync time for grace period (avoids false "remote changes" detection)
-        this._lastSaveTime = Date.now();
 
-        if (needsResync && this.autoSyncEnabled) {
-          // Keep hasPendingCloudSave() true until the deferred push lands so
-          // hiding the tab or a transient failure does not strand the merge.
-          this._pendingCloudSave = true;
-          clearTimeout(this.saveTimeout);
-          // Schedule a save to push merged data back (preserve quiet mode)
-          this.saveTimeout = setTimeout(() => {
-            this.saveTimeout = null;
-            this.saveToCloud(quiet);
-          }, 500);
-        }
-
-        if (syncIndicator)
-          syncIndicator.className = "cloud-sync-indicator synced";
-        // Clear any update-available indicator since we just loaded
         this._clearUpdateAvailable();
         // In quiet mode only surface a toast when a merge actually happened;
         // a plain pull stays silent.
